@@ -1,0 +1,105 @@
+"""Run both repositories' actual HTTP implementations on loopback with no GPIO."""
+
+import importlib.util
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as Box
+from unittest.mock import patch
+from server import device
+from test_server import AUTH, HEAD, SECRET
+from server.app import create
+
+ROOT = Path(__file__).resolve().parents[2] / "Raspberry-Pi-Pico-Thermostat" / "Scripts"
+
+
+@unittest.skipUnless(
+    (ROOT / "garden.py").exists(), "Requires adjacent thermostat checkout"
+)
+class Pair(unittest.TestCase):
+    def test_roundtrip(self):
+        spec = importlib.util.spec_from_loader("scripts", loader=None, is_package=True)
+        pkg = importlib.util.module_from_spec(spec)
+        pkg.__path__ = [str(ROOT)]
+        with (
+            patch.dict(sys.modules, {"scripts": pkg}),
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            from scripts import garden, web_server, scheduler
+
+            old = os.getcwd()
+            os.chdir(tmp)
+            try:
+                with (
+                    patch.object(garden.gc, "mem_free", lambda: 50000, create=True),
+                    patch.object(time, "ticks_ms", lambda: 10000, create=True),
+                    patch.object(time, "ticks_diff", lambda x, y: x - y, create=True),
+                ):
+                    self.run_requests(web_server, scheduler)
+            finally:
+                os.chdir(old)
+
+    def run_requests(self, web_server, scheduler):
+        web = web_server.TempWebServer(port=0)
+        import socket
+
+        web.socket = socket.socket()
+        web.socket.bind(("127.0.0.1", 0))
+        web.socket.listen(1)
+        web.socket.settimeout(1)
+        self.addCleanup(web.socket.close)
+        cfg = dict(
+            garden_enabled=True,
+            garden_key=SECRET,
+            garden_control=True,
+            schedule_enabled=True,
+            schedules=[dict(time="00:00", name="Day", heater_target=68, ac_target=74)],
+            garden_min_f=60,
+            garden_max_f=85,
+        )
+        sensors = {"inside": Box(cached_f=72, sample_ms=8000)}
+        heat = Box(heater=Box(is_on=False), target_temp=68, temp_swing=1)
+        ac = Box(ac=Box(is_on=False), target_temp=74, temp_swing=1)
+        schedule = scheduler.ScheduleMonitor(ac, heat, cfg)
+        app = create("db", AUTH[1], {})
+        client = app.test_client()
+
+        def pump():
+            for _ in range(3):
+                web.check_requests(sensors, ac, heat, schedule, cfg)
+
+        reg = dict(name="Test", area="Test", secret=SECRET, host="192.168.1.123")
+        self.assertEqual(
+            client.post("/api/register", json=reg, auth=AUTH, headers=HEAD).status_code,
+            201,
+        )
+        worker = threading.Thread(target=pump)
+        worker.start()
+        with patch.object(
+            device,
+            "address",
+            return_value="127.0.0.1:" + str(web.socket.getsockname()[1]),
+        ):
+            app.poll_once()
+            response = client.get("/api/state", auth=AUTH).get_json()
+            self.assertTrue(response["devices"][0]["can_hold"])
+            self.assertNotIn(SECRET, str(response))
+            result = client.post(
+                "/api/1/hold",
+                json=dict(heat=69, cool=75, expected=[68, 74, 3600]),
+                auth=AUTH,
+                headers=HEAD,
+            )
+            self.assertEqual(result.status_code, 200)
+        worker.join(timeout=4)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(heat.target_temp, 69)
+        self.assertFalse(cfg["schedule_enabled"])
+        cfg["temp_hold_start_time"] -= 3601
+        schedule.run()
+        self.assertTrue(cfg["schedule_enabled"])
+        self.assertEqual(heat.target_temp, 68)

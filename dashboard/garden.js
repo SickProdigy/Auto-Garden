@@ -82,7 +82,7 @@ function controller(b) {
  }
  ${outputs(b)}${b.alerts.map((a) => pill(a, true)).join(" ")}
  <p>Inside alerts · ${b.minimum == null ? "No low limit" : temp(b.minimum)} / ${b.maximum == null ? "No high limit" : temp(b.maximum)}</p>
- <div class="actions">${btn("Alert limits", "limits", b.id)}${b.can_hold && !offline(b) && !b.failures ? btn("Timed hold", "hold", b.id) : ""}${btn("Remove", "remove", b.id)}</div></article>`;
+ <div class="actions">${btn("Edit", "edit", b.id)}${btn("Alert limits", "limits", b.id)}${b.can_hold && !offline(b) && !b.failures ? btn("Timed hold", "hold", b.id) : ""}${btn("Remove", "remove", b.id)}</div></article>`;
 }
 function draw() {
   const group = data.devices.filter((b) => b.area === area.value);
@@ -220,17 +220,18 @@ view.addEventListener("click", (e) => {
     `<label>${label}<input name="${name}" value="${esc(v ?? "")}" ${attrs}></label>`;
   const numeric = 'type="number" step="any"';
   const [label, inputs] =
-    action === "register"
+    action === "register" || action === "edit"
       ? [
-          "Add controller",
-          field("name", "Controller name") +
+          b ? "Save controller" : "Add controller",
+          field("name", "Controller name", b?.name) +
             field("area", "Growing area", area.value) +
-            field("host", "Private IPv4 address") +
+            field("host", "Private IPv4 address", b?.host) +
             field(
               "secret",
-              "Pairing key",
+              b ? "New key (blank keeps current key)" : "Pairing key",
               "",
-              'type="password" required pattern="[a-fA-F0-9]{64}" autocomplete="off"',
+              (b ? "" : "required ") +
+                'type="password" pattern="[a-fA-F0-9]{64}" autocomplete="off"',
             ),
         ]
       : action === "limits"

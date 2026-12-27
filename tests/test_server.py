@@ -100,6 +100,16 @@ class Test(unittest.TestCase):
             self.assertEqual(send.call_count, 2)
         self.assertFalse(self.get()["devices"][0]["can_hold"])
 
+    def test_rotation(self):
+        self.store.record(1, status())
+        change = dict(self.reg, secret="", area="Other")
+        self.assertEqual(self.post("1/edit", change).status_code, 200)
+        self.assertEqual(self.get()["devices"][0]["area"], "Other")
+        self.assertTrue(self.get()["devices"][0]["contact"])
+        self.post("1/edit", dict(change, secret="56" * 32))
+        self.assertIsNone(self.get()["devices"][0]["contact"])
+        self.assertEqual(len(self.get("history/1?hours=1&sensor=inside")), 1)
+
     def test_transport(self):
         with patch("server.device.http.client.HTTPConnection") as conn:
             reply = conn.return_value.getresponse.return_value

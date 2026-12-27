@@ -18,6 +18,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS history(
               device INTEGER REFERENCES devices ON DELETE CASCADE, sensor TEXT,
               at INTEGER, value REAL, PRIMARY KEY(device,sensor,at));
+            CREATE INDEX IF NOT EXISTS samples_by_age ON history(at);
             CREATE TABLE IF NOT EXISTS active(
               device INTEGER REFERENCES devices ON DELETE CASCADE, reason TEXT,
               PRIMARY KEY(device,reason));

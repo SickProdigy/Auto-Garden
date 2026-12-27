@@ -1,6 +1,7 @@
 import hmac
 import json
 import os
+import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -118,9 +119,7 @@ def create(path, password, channels, workers=False):
             abort(400)
         return obj
 
-    @app.post("/api/register")
-    def register():
-        obj = fields()
+    def identity(obj):
         try:
             name, area = obj["name"].strip(), obj["area"].strip()
             host = device.address(obj["host"])
@@ -134,6 +133,11 @@ def create(path, password, channels, workers=False):
                 abort(400)
         except (KeyError, TypeError, AttributeError, ValueError):
             abort(400)
+        return name, area, host, secret
+
+    @app.post("/api/register")
+    def register():
+        name, area, host, secret = identity(fields())
         with store.db() as db:
             cur = db.execute(
                 "INSERT OR IGNORE INTO devices(name,area,host,secret,created) VALUES(?,?,?,?,?)",
@@ -152,6 +156,23 @@ def create(path, password, channels, workers=False):
                 abort(404)
             if action == "remove":
                 db.execute("DELETE FROM devices WHERE id=?", (i,))
+            elif action == "edit":
+                if not obj.get("secret"):
+                    obj["secret"] = d["secret"]
+                name, area, host, secret = identity(obj)
+                changed = host != d["host"] or secret != d["secret"]
+                try:
+                    db.execute(
+                        "UPDATE devices SET name=?,area=?,host=?,secret=? WHERE id=?",
+                        (name, area, host, secret, i),
+                    )
+                except sqlite3.IntegrityError:
+                    return "Address already registered", 409
+                if changed:
+                    db.execute(
+                        "UPDATE devices SET contact=NULL,status=NULL,created=?,failures=0 WHERE id=?",
+                        (int(time.time()), i),
+                    )
             elif action == "limits":
                 lo, hi = obj.get("minimum"), obj.get("maximum")
                 if any(x is not None and not device.number(x) for x in (lo, hi)) or (
