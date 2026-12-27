@@ -42,7 +42,7 @@ const btn = (label, action, id = "") =>
   `<button data-action="${action}" data-id="${id}">${label}</button>`;
 const title = (b) => esc(b.name);
 const datetime = (t) => new Date(t * 1000).toLocaleString();
-const buttonAdd = btn("＋ Add controller", "register");
+const buttonAdd = btn("＋ Add controller", "register") + btn("Add area","area");
 async function api(path, obj) {
   const response = await fetch("/api/" + path, {
     signal: AbortSignal.timeout(15000),
@@ -105,7 +105,7 @@ function draw() {
     .querySelectorAll("nav a")
     .forEach((a) => a.classList.toggle("active", a.hash === page));
   $("#units").textContent = celsius ? "°C" : "°F";
-  area.hidden = !group.length;
+  area.hidden = !data.areas?.length;
   const hero = `<section class="hero">${artwork}<div><span class="kicker">AUTO-GARDEN &nbsp; / &nbsp; LOCAL</span>
  <h1>${esc(area.value || "Your garden")}</h1>${group.length ? `<p>${group.filter((b) => !offline(b)).length} of ${group.length} controllers online · ${group.reduce((n, b) => n + b.alerts.length, 0)} active alerts</p>` : "<p>Connect a Pico to start collecting readings.</p>"}</div></section>`;
   const suggestions = (data.suggestions || [])
@@ -128,7 +128,7 @@ function draw() {
   if (!group.length) {
     view.innerHTML =
       hero +
-      `<article><h2>Pair your first controller</h2><p>Enable the garden API on your Pico and enter its private address and pairing key. Controllers with the same area name appear together.</p>${buttonAdd}</article>${suggestions}`;
+      `<article><h2>Pair your first controller</h2><p>Enable the garden API on your Pico and enter its private address and pairing key. Controllers with the same area name appear together.</p>${buttonAdd}${area.value?btn("Remove empty area","empty"):""}</article>${suggestions}`;
     return;
   }
   if (page === "#controllers") {
@@ -270,6 +270,8 @@ view.addEventListener("click", (e) => {
   if (action === "draft") return editPlan(b, field);
   const numeric = 'type="number" step="any"';
   const [label, inputs] =
+    action === "area" ? ["Add area",field("area","New growing area","","required maxlength=60")] :
+    action === "empty" ? ["Remove empty area","Remove "+esc(area.value)+"?"] :
     action === "access"
       ? [
           b.control ? "Revoke holds" : "Allow timed holds",
@@ -330,6 +332,10 @@ view.addEventListener("click", (e) => {
       obj = Object.fromEntries(new FormData(form));
     for (const key of ["minimum", "maximum", "heat", "cool"])
       if (key in obj) obj[key] = obj[key] === "" ? null : Number(obj[key]);
+    if (action==="empty") {
+      await api("area",{area:area.value,remove:true}).then(async()=>{modal.close();await refresh()}).catch(err=>{form.querySelector("[role=alert]").textContent=err.message});
+      return;
+    }
     if (candidate) obj.board = candidate.board;
     if (action === "access") obj.allow = !b.control;
     if (action === "hold")
@@ -351,7 +357,7 @@ async function refresh(preferred) {
     const state = await api("state");
     if (sequence !== current) return;
     data = state;
-    const names = [...new Set(data.devices.map((d) => d.area))];
+    const names = data.areas || [...new Set(data.devices.map((d) => d.area))];
     const active = preferred || area.value;
     area.replaceChildren(...names.map((name) => new Option(name, name)));
     if (names.includes(active)) area.value = active;

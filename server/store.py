@@ -20,6 +20,12 @@ class Store:
               id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, area TEXT, host TEXT UNIQUE,
               secret TEXT, minimum REAL, maximum REAL, created INTEGER,
               contact INTEGER, status TEXT, failures INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS areas(name TEXT PRIMARY KEY);
+            INSERT OR IGNORE INTO areas SELECT DISTINCT area FROM devices;
+            CREATE TRIGGER IF NOT EXISTS register_area AFTER INSERT ON devices
+            BEGIN INSERT OR IGNORE INTO areas VALUES(new.area); END;
+            CREATE TRIGGER IF NOT EXISTS move_area AFTER UPDATE OF area ON devices
+            BEGIN INSERT OR IGNORE INTO areas VALUES(new.area); END;
             CREATE TABLE IF NOT EXISTS enrollment(
               device INTEGER PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
               board TEXT UNIQUE, control INTEGER DEFAULT 0, draft TEXT);

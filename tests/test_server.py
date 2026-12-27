@@ -52,6 +52,35 @@ class Test(unittest.TestCase):
     def get(self, path="state"):
         return self.client.get("/api/" + path, auth=AUTH).get_json()
 
+    def test_area_lifecycle(self):
+        self.assertEqual(self.post("area", {"area": "Annex"}).status_code, 200)
+        for n, area in [(3, "Room"), (4, "Annex")]:
+            self.assertEqual(
+                self.post(
+                    "register",
+                    dict(
+                        self.reg,
+                        name="Board " + str(n),
+                        area=area,
+                        host="192.168.2." + str(n + 10),
+                    ),
+                ).status_code,
+                201,
+            )
+        self.assertEqual(self.get()["areas"], ["Annex", "Room"])
+        self.assertEqual(
+            [d["area"] for d in self.get()["devices"]], ["Annex", "Room", "Room"]
+        )
+        self.assertEqual(
+            self.post("area", dict(area="Annex", remove=True)).status_code, 409
+        )
+        self.post("3/remove", {})
+        self.assertEqual(self.get()["areas"], ["Annex", "Room"])
+        self.assertEqual(
+            self.post("area", dict(area="Annex", remove=True)).status_code, 200
+        )
+        self.assertEqual(self.get()["areas"], ["Room"])
+
     def test_access(self):
         self.assertEqual(self.client.get("/api/state").status_code, 401)
         self.assertEqual(

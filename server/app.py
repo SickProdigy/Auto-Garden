@@ -100,6 +100,7 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
                     )
                 ]
                 devices.append(row)
+            areas = [r[0] for r in db.execute("SELECT name FROM areas ORDER BY name")]
             events = list(
                 map(
                     dict,
@@ -110,6 +111,7 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
             )
         return {
             "devices": devices,
+            "areas": areas,
             "offline": offline,
             "stale": stale,
             "suggestions": listener.recent(),
@@ -153,6 +155,26 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
         except (KeyError, TypeError, AttributeError, ValueError):
             abort(400)
         return name, area, host, secret
+
+    @app.post("/api/area")
+    def edit_area():
+        data = fields()
+        name = data.get("area")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60:
+            abort(400)
+        name = name.strip()
+        with store.db() as db:
+            if data.get("remove") is True:
+                if not db.execute(
+                    "DELETE FROM areas WHERE name=? AND NOT EXISTS (SELECT 1 FROM devices WHERE area=?)",
+                    (name, name),
+                ).rowcount:
+                    return "Move controllers before removing an area", 409
+            elif not db.execute(
+                "INSERT OR IGNORE INTO areas VALUES(?)", (name,)
+            ).rowcount:
+                return "Area already exists", 409
+        return {"ok": True}
 
     @app.post("/api/register")
     def register():
