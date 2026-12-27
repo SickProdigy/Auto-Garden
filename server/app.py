@@ -1,0 +1,244 @@
+import hmac
+import json
+import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from flask import Flask, request, abort, send_from_directory
+from waitress import serve
+from . import alarms, device
+from .store import Store
+
+
+def create(path, password, channels, workers=False):
+    if not isinstance(password, str) or len(password) < 16:
+        raise ValueError("Configure a password of at least 16 characters")
+    app = Flask(__name__, static_folder=None)
+    app.config["MAX_CONTENT_LENGTH"] = 4096
+    store = Store(path, channels)
+    locks = [threading.Lock() for _ in range(128)]
+
+    def lock(i):
+        return locks[i % len(locks)]
+
+    @app.before_request
+    def protect():
+        if request.path == "/health":
+            return
+        auth = request.authorization
+        if (
+            not auth
+            or auth.type != "basic"
+            or auth.username != "admin"
+            or not hmac.compare_digest(
+                (auth.password or "").encode(), password.encode()
+            )
+        ):
+            return (
+                "Sign in",
+                401,
+                {"WWW-Authenticate": 'Basic realm="Auto-Garden", charset="UTF-8"'},
+            )
+        if request.method == "POST" and (
+            request.headers.get("X-Garden") != "1" or not request.is_json
+        ):
+            abort(403)
+
+    @app.after_request
+    def secure(response):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @app.get("/health")
+    def health():
+        return "ok"
+
+    @app.get("/")
+    @app.get("/<filename>")
+    def assets(filename="index.html"):
+        if filename not in ("index.html", "garden.css", "garden.js"):
+            abort(404)
+        return send_from_directory("../dashboard", filename)
+
+    @app.get("/api/state")
+    def state():
+        with store.db() as db:
+            devices = []
+            for d in db.execute(
+                "SELECT id,name,area,host,minimum,maximum,contact,status,failures FROM devices ORDER BY area,name"
+            ):
+                row = dict(d)
+                obj = json.loads(row["status"] or "{}")
+                row["can_hold"] = bool(obj.pop("challenge", None))
+                row["status"] = obj
+                row["alerts"] = [
+                    r[0]
+                    for r in db.execute(
+                        "SELECT reason FROM active WHERE device=?", (d["id"],)
+                    )
+                ]
+                devices.append(row)
+            events = list(
+                map(
+                    dict,
+                    db.execute(
+                        """SELECT e.*,group_concat(d.channel||' '||CASE WHEN sent IS NOT NULL THEN 'sent' WHEN attempts>=5 THEN 'failed' ELSE 'pending' END) AS delivery FROM events e LEFT JOIN deliveries d ON e.id=d.event GROUP BY e.id ORDER BY e.id DESC LIMIT 100"""
+                    ),
+                )
+            )
+        return dict(
+            devices=devices,
+            events=events,
+            channels=list(channels),
+            now=int(time.time()),
+        )
+
+    @app.get("/api/history/<int:i>")
+    def history(i):
+        hours = request.args.get("hours", type=int)
+        if hours not in (1, 6, 24, 168):
+            abort(400)
+        with store.db() as db:
+            return [
+                list(r)
+                for r in db.execute(
+                    "SELECT at,value FROM history WHERE device=? AND sensor=? AND at>=? ORDER BY at",
+                    (i, request.args.get("sensor"), int(time.time()) - 3600 * hours),
+                )
+            ]
+
+    def fields():
+        obj = request.json
+        if not isinstance(obj, dict):
+            abort(400)
+        return obj
+
+    @app.post("/api/register")
+    def register():
+        obj = fields()
+        try:
+            name, area = obj["name"].strip(), obj["area"].strip()
+            host = device.address(obj["host"])
+            secret = obj["secret"].strip()
+            if (
+                len(secret) != 64
+                or len(bytes.fromhex(secret)) != 32
+                or not 1 <= len(name) <= 60
+                or not 1 <= len(area) <= 60
+            ):
+                abort(400)
+        except (KeyError, TypeError, AttributeError, ValueError):
+            abort(400)
+        with store.db() as db:
+            cur = db.execute(
+                "INSERT OR IGNORE INTO devices(name,area,host,secret,created) VALUES(?,?,?,?,?)",
+                (name, area, host, secret, int(time.time())),
+            )
+            if not cur.rowcount:
+                return "Address already registered", 409
+            return {"id": cur.lastrowid}, 201
+
+    @app.post("/api/<int:i>/<action>")
+    def change(i, action):
+        obj = fields()
+        with lock(i), store.db() as db:
+            d = db.execute("SELECT * FROM devices WHERE id=?", (i,)).fetchone()
+            if not d:
+                abort(404)
+            if action == "remove":
+                db.execute("DELETE FROM devices WHERE id=?", (i,))
+            elif action == "limits":
+                lo, hi = obj.get("minimum"), obj.get("maximum")
+                if any(x is not None and not device.number(x) for x in (lo, hi)) or (
+                    lo is not None and hi is not None and lo >= hi
+                ):
+                    abort(400)
+                db.execute(
+                    "UPDATE devices SET minimum=?,maximum=? WHERE id=?", (lo, hi, i)
+                )
+            elif action == "hold":
+                h, c = obj.get("heat"), obj.get("cool")
+                if not device.number(h) or not device.number(c) or h >= c:
+                    abort(400)
+                if not d["contact"] or d["failures"] or time.time() - d["contact"] > 60:
+                    abort(409)
+                try:
+                    current = device.exchange(d)
+                    if (
+                        not current.get("challenge")
+                        or current["mode"] != "auto"
+                        or [current[k] for k in ("heat", "cool", "seconds")]
+                        != obj.get("expected")
+                    ):
+                        return (
+                            "Settings changed or controller locked. Refresh first.",
+                            409,
+                        )
+                    updated = device.exchange(
+                        d, {"challenge": current["challenge"], "heat": h, "cool": c}
+                    )
+                    if (
+                        updated["mode"] != "hold"
+                        or updated["heat"] != h
+                        or updated["cool"] != c
+                    ):
+                        raise ValueError()
+                except Exception:
+                    return (
+                        "Hold unconfirmed. Check the controller before retrying.",
+                        409,
+                    )
+                store.record(i, updated)
+            else:
+                abort(404)
+        return {"ok": True}
+
+    def poll(i):
+        with lock(i):
+            with store.db() as db:
+                d = db.execute("SELECT * FROM devices WHERE id=?", (i,)).fetchone()
+            if d:
+                try:
+                    status = device.exchange(d)
+                except Exception:
+                    status = None
+                store.record(i, status)
+
+    def cycle():
+        with store.db() as db:
+            ids = [r[0] for r in db.execute("SELECT id FROM devices")]
+            cutoff = int(time.time()) - 90 * 86400
+            db.execute("DELETE FROM history WHERE at<?", (cutoff,))
+            db.execute("DELETE FROM events WHERE at<?", (cutoff,))
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(poll, ids))
+
+    def repeat(fn, interval):
+        while True:
+            try:
+                fn()
+            except Exception:
+                app.logger.error("Worker failed: %s", fn.__name__)
+            time.sleep(interval)
+
+    app.poll_once = cycle
+    if workers:
+        for fn, delay in [(cycle, 15), (lambda: store.deliver(alarms.send), 5)]:
+            threading.Thread(target=repeat, args=(fn, delay), daemon=True).start()
+    return app
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    with open("/run/garden.json") as file:
+        config = json.load(file)
+    serve(
+        create("/data/garden.db", config["password"], config.get("channels", {}), True),
+        host="0.0.0.0",
+        port=8080,
+    )

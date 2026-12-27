@@ -5,3 +5,5 @@ config.json
 .gitignore
 .vscode/
 temp_logs.csv
+garden.json
+__pycache__/
