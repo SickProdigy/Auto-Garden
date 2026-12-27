@@ -2,10 +2,11 @@
 
 import argparse
 import csv
-from getpass import getpass
 import sys
 import time
-from .device import address, exchange
+from getpass import getpass
+
+from .device import TRANSPORT_ERRORS, address, exchange
 
 
 def main():
@@ -38,7 +39,7 @@ def main():
             state = exchange({"host": args.host, "secret": secret})
             age = state["sensors"].get("inside")
             fields = [state["free"], state["low"], age[1] if age else "", ""]
-        except Exception as exc:
+        except TRANSPORT_ERRORS as exc:
             errors += 1
             fields = ["", "", "", type(exc).__name__]
         elapsed = time.monotonic() - start

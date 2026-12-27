@@ -123,7 +123,7 @@ class Store:
             try:
                 send(channel, self.channels[channel], r["message"])
                 sent = int(time.time())
-            except Exception:
+            except Exception:  # noqa: BLE001 - isolate provider failures and redact credentials
                 sent = None
             with self.db() as db:
                 db.execute(

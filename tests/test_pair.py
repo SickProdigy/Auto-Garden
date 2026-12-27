@@ -10,8 +10,10 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace as Box
 from unittest.mock import patch
-from server import device
+
 from test_server import AUTH, HEAD, SECRET
+
+from server import device
 from server.app import create
 
 ROOT = Path(__file__).resolve().parents[2] / "Raspberry-Pi-Pico-Thermostat" / "Scripts"
@@ -29,7 +31,7 @@ class Pair(unittest.TestCase):
             patch.dict(sys.modules, {"scripts": pkg}),
             tempfile.TemporaryDirectory() as tmp,
         ):
-            from scripts import garden, web_server, scheduler
+            from scripts import garden, scheduler, web_server
 
             old = os.getcwd()
             os.chdir(tmp)
@@ -52,15 +54,17 @@ class Pair(unittest.TestCase):
         web.socket.listen(1)
         web.socket.settimeout(1)
         self.addCleanup(web.socket.close)
-        cfg = dict(
-            garden_enabled=True,
-            garden_key=SECRET,
-            garden_control=True,
-            schedule_enabled=True,
-            schedules=[dict(time="00:00", name="Day", heater_target=68, ac_target=74)],
-            garden_min_f=60,
-            garden_max_f=85,
-        )
+        cfg = {
+            "garden_enabled": True,
+            "garden_key": SECRET,
+            "garden_control": True,
+            "schedule_enabled": True,
+            "schedules": [
+                {"time": "00:00", "name": "Day", "heater_target": 68, "ac_target": 74}
+            ],
+            "garden_min_f": 60,
+            "garden_max_f": 85,
+        }
         sensors = {"inside": Box(cached_f=72, sample_ms=8000)}
         heat = Box(heater=Box(is_on=False), target_temp=68, temp_swing=1)
         ac = Box(ac=Box(is_on=False), target_temp=74, temp_swing=1)
@@ -72,7 +76,12 @@ class Pair(unittest.TestCase):
             for _ in range(3):
                 web.check_requests(sensors, ac, heat, schedule, cfg)
 
-        reg = dict(name="Test", area="Test", secret=SECRET, host="192.168.1.123")
+        reg = {
+            "name": "Test",
+            "area": "Test",
+            "secret": SECRET,
+            "host": "192.168.1.123",
+        }
         self.assertEqual(
             client.post("/api/register", json=reg, auth=AUTH, headers=HEAD).status_code,
             201,
@@ -90,7 +99,7 @@ class Pair(unittest.TestCase):
             self.assertNotIn(SECRET, str(response))
             result = client.post(
                 "/api/1/hold",
-                json=dict(heat=69, cool=75, expected=[68, 74, 3600]),
+                json={"heat": 69, "cool": 75, "expected": [68, 74, 3600]},
                 auth=AUTH,
                 headers=HEAD,
             )

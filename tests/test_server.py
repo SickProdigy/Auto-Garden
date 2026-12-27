@@ -1,9 +1,10 @@
+import hmac
+import json
 import tempfile
 import time
 import unittest
-import json
-import hmac
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
+
 from server import alarms, device
 from server.app import create
 from server.store import Store
@@ -14,18 +15,18 @@ HEAD = {"X-Garden": "1"}
 
 
 def status():
-    return dict(
-        v=1,
-        mode="auto",
-        heat=69,
-        cool=75,
-        free=80000,
-        low=78000,
-        seconds=3600,
-        challenge="a" * 32,
-        sensors={"inside": [74, 5, 1]},
-        outputs={"Heating": False, "Cooling": True},
-    )
+    return {
+        "v": 1,
+        "mode": "auto",
+        "heat": 69,
+        "cool": 75,
+        "free": 80000,
+        "low": 78000,
+        "seconds": 3600,
+        "challenge": "a" * 32,
+        "sensors": {"inside": [74, 5, 1]},
+        "outputs": {"Heating": False, "Cooling": True},
+    }
 
 
 class Test(unittest.TestCase):
@@ -35,7 +36,12 @@ class Test(unittest.TestCase):
         self.path = tmp.name + "/state.db"
         self.app = create(self.path, AUTH[1], {"email": {}})
         self.client = self.app.test_client()
-        self.reg = dict(name="Climate", area="Room", host="192.168.2.4", secret=SECRET)
+        self.reg = {
+            "name": "Climate",
+            "area": "Room",
+            "host": "192.168.2.4",
+            "secret": SECRET,
+        }
         self.assertEqual(self.post("register", self.reg).status_code, 201)
         self.store = Store(self.path, {"email": {}})
 
@@ -57,7 +63,7 @@ class Test(unittest.TestCase):
         self.assertNotIn(SECRET, str(self.get()))
 
     def test_history(self):
-        self.post("1/limits", dict(maximum=72))
+        self.post("1/limits", {"maximum": 72})
         now = int(time.time())
         sample = status()
         self.store.record(1, sample, now - 200)
@@ -86,7 +92,7 @@ class Test(unittest.TestCase):
         self.assertEqual(self.get("history/1?hours=1&sensor=inside"), [])
 
     def test_hold(self):
-        settings = dict(heat=70, cool=77, expected=[69, 75, 3600])
+        settings = {"heat": 70, "cool": 77, "expected": [69, 75, 3600]}
         self.assertEqual(self.post("1/hold", settings).status_code, 409)
         self.store.record(1, status())
         with patch(

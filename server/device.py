@@ -8,6 +8,15 @@ import json
 import math
 import secrets
 
+TRANSPORT_ERRORS = (
+    OSError,
+    http.client.HTTPException,
+    ValueError,
+    TypeError,
+    OverflowError,
+    RecursionError,
+)
+
 NETWORKS = tuple(
     map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 )
@@ -35,7 +44,7 @@ def validate(s):
         if not number(s.get(field)):
             raise ValueError("Invalid field")
     if not isinstance(s.get("outputs"), dict) or not isinstance(s.get("sensors"), dict):
-        raise ValueError("Invalid capabilities")
+        raise TypeError("Invalid capabilities")
     if any(type(v) != bool for v in s["outputs"].values()):
         raise ValueError("Invalid output")
     for r in s["sensors"].values():

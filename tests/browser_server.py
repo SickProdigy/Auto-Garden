@@ -1,10 +1,12 @@
 """Loopback-only test fixture. Does not start hardware or notification workers."""
 
 import tempfile
+
 from flask import request
+from test_server import AUTH, status
+
 from server.app import create
 from server.store import Store
-from test_server import status, AUTH
 
 with tempfile.TemporaryDirectory() as tmp:
     path = tmp + "/test.db"

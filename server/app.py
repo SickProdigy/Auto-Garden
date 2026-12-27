@@ -6,8 +6,9 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from flask import Flask, request, abort, send_from_directory
+from flask import Flask, abort, request, send_from_directory
 from waitress import serve
+
 from . import alarms, device
 from .store import Store
 
@@ -92,12 +93,12 @@ def create(path, password, channels, workers=False):
                     ),
                 )
             )
-        return dict(
-            devices=devices,
-            events=events,
-            channels=list(channels),
-            now=int(time.time()),
-        )
+        return {
+            "devices": devices,
+            "events": events,
+            "channels": list(channels),
+            "now": int(time.time()),
+        }
 
     @app.get("/api/history/<int:i>")
     def history(i):
@@ -209,7 +210,7 @@ def create(path, password, channels, workers=False):
                         or updated["cool"] != c
                     ):
                         raise ValueError()
-                except Exception:
+                except device.TRANSPORT_ERRORS:
                     return (
                         "Hold unconfirmed. Check the controller before retrying.",
                         409,
@@ -226,7 +227,7 @@ def create(path, password, channels, workers=False):
             if d:
                 try:
                     status = device.exchange(d)
-                except Exception:
+                except device.TRANSPORT_ERRORS:
                     status = None
                 store.record(i, status)
 
@@ -243,7 +244,7 @@ def create(path, password, channels, workers=False):
         while True:
             try:
                 fn()
-            except Exception:
+            except Exception:  # noqa: BLE001 - keep the worker alive without logging secrets
                 app.logger.error("Worker failed: %s", fn.__name__)
             time.sleep(interval)
 
