@@ -1,0 +1,131 @@
+import json
+import sqlite3
+import time
+from contextlib import contextmanager
+
+
+class Store:
+    def __init__(self, path, channels):
+        self.path = path
+        self.channels = channels
+        with self.db() as db:
+            db.executescript("""
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS devices(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, area TEXT, host TEXT UNIQUE,
+              secret TEXT, minimum REAL, maximum REAL, created INTEGER,
+              contact INTEGER, status TEXT, failures INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS history(
+              device INTEGER REFERENCES devices ON DELETE CASCADE, sensor TEXT,
+              at INTEGER, value REAL, PRIMARY KEY(device,sensor,at));
+            CREATE TABLE IF NOT EXISTS active(
+              device INTEGER REFERENCES devices ON DELETE CASCADE, reason TEXT,
+              PRIMARY KEY(device,reason));
+            CREATE TABLE IF NOT EXISTS events(
+              id INTEGER PRIMARY KEY, device INTEGER REFERENCES devices ON DELETE CASCADE,
+              at INTEGER, message TEXT);
+            CREATE TABLE IF NOT EXISTS deliveries(
+              event INTEGER REFERENCES events ON DELETE CASCADE, channel TEXT,
+              attempts INTEGER DEFAULT 0, due INTEGER, sent INTEGER, PRIMARY KEY(event,channel));
+            """)
+
+    @contextmanager
+    def db(self):
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def record(self, ident, status, now=None):
+        now = int(time.time()) if now is None else now
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            d = db.execute("SELECT * FROM devices WHERE id=?", (ident,)).fetchone()
+            if not d:
+                return
+            old = {
+                r[0]
+                for r in db.execute(
+                    "SELECT reason FROM active WHERE device=?", (ident,)
+                )
+            }
+            if status is None:
+                db.execute(
+                    "UPDATE devices SET failures=failures+1 WHERE id=?", (ident,)
+                )
+                if now - (d["contact"] or d["created"]) < 90:
+                    return
+                reasons = old | {"Controller offline"}
+            else:
+                reasons = set()
+                prev = json.loads(d["status"] or "{}").get("sensors", {})
+                db.execute(
+                    "UPDATE devices SET contact=?,status=?,failures=0 WHERE id=?",
+                    (now, json.dumps(status), ident),
+                )
+                for name, r in status["sensors"].items():
+                    if r is None or r[1] > 120:
+                        reasons.add(name + " reading stale")
+                        reasons.update(
+                            x
+                            for x in old
+                            if x in (name + " above limit", name + " below limit")
+                        )
+                        continue
+                    if not prev.get(name) or prev[name][2] != r[2]:
+                        db.execute(
+                            "INSERT OR IGNORE INTO history VALUES (?,?,?,?)",
+                            (ident, name, now - int(r[1]), r[0]),
+                        )
+                    if name == "inside":
+                        if d["minimum"] is not None and r[0] < d["minimum"]:
+                            reasons.add(name + " below limit")
+                        if d["maximum"] is not None and r[0] > d["maximum"]:
+                            reasons.add(name + " above limit")
+            for reason in sorted(old ^ reasons):
+                if reason in reasons:
+                    db.execute("INSERT INTO active VALUES (?,?)", (ident, reason))
+                else:
+                    db.execute(
+                        "DELETE FROM active WHERE device=? AND reason=?",
+                        (ident, reason),
+                    )
+                message = (
+                    f"{d['area']} / {d['name']} — "
+                    + ("Alert" if reason in reasons else "Recovered")
+                    + ": "
+                    + reason
+                )
+                event = db.execute(
+                    "INSERT INTO events(device,at,message) VALUES(?,?,?)",
+                    (ident, now, message),
+                ).lastrowid
+                db.executemany(
+                    "INSERT INTO deliveries(event,channel,due) VALUES(?,?,?)",
+                    [(event, c, now) for c in self.channels],
+                )
+
+    def deliver(self, send):
+        now = int(time.time())
+        with self.db() as db:
+            rows = db.execute(
+                """SELECT d.*,e.message FROM deliveries d JOIN events e ON e.id=d.event
+              WHERE sent IS NULL AND attempts<5 AND due<=? ORDER BY event LIMIT 20""",
+                (now,),
+            ).fetchall()
+        for r in rows:
+            channel = r["channel"]
+            try:
+                send(channel, self.channels[channel], r["message"])
+                sent = int(time.time())
+            except Exception:
+                sent = None
+            with self.db() as db:
+                db.execute(
+                    "UPDATE deliveries SET sent=?,attempts=attempts+1,due=? WHERE event=? AND channel=?",
+                    (sent, now + 60 * 2 ** r["attempts"], r["event"], channel),
+                )

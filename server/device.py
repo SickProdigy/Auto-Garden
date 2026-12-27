@@ -1,0 +1,87 @@
+"""Signed device transport. Never follow redirects or inherit proxy settings."""
+
+import hashlib
+import hmac
+import http.client
+import ipaddress
+import json
+import math
+import secrets
+
+NETWORKS = tuple(
+    map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+)
+
+
+def address(host):
+    ip = ipaddress.IPv4Address(host)
+    if not any(ip in net for net in NETWORKS):
+        raise ValueError("Enter a private IPv4 address")
+    return str(ip)
+
+
+def number(v):
+    return type(v) in (int, float) and math.isfinite(v)
+
+
+def validate(s):
+    if (
+        not isinstance(s, dict)
+        or s.get("v") != 1
+        or s.get("mode") not in ("auto", "hold")
+    ):
+        raise ValueError("Incompatible controller")
+    for field in ("heat", "cool", "seconds", "free", "low"):
+        if not number(s.get(field)):
+            raise ValueError("Invalid field")
+    if not isinstance(s.get("outputs"), dict) or not isinstance(s.get("sensors"), dict):
+        raise ValueError("Invalid capabilities")
+    if any(type(v) != bool for v in s["outputs"].values()):
+        raise ValueError("Invalid output")
+    for r in s["sensors"].values():
+        if r is not None and not (
+            isinstance(r, list) and len(r) == 3 and all(map(number, r)) and r[1] >= 0
+        ):
+            raise ValueError("Invalid sample")
+    return s
+
+
+def exchange(device, command=None):
+    key = bytes.fromhex(device["secret"])
+    nonce = secrets.token_hex(16)
+    method, path, body = (
+        ("GET", "/api/v1/status", b"")
+        if command is None
+        else ("POST", "/api/v1/hold", json.dumps(command, allow_nan=False).encode())
+    )
+
+    def sign(msg):
+        return hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+    conn = http.client.HTTPConnection(address(device["host"]), timeout=5)
+    try:
+        conn.request(
+            method,
+            path,
+            body,
+            {
+                "X-Garden-Nonce": nonce,
+                "X-Garden-Signature": sign(
+                    f"{method} {path}\n{nonce}\n".encode() + body
+                ),
+            },
+        )
+        res = conn.getresponse()
+        data = res.read(4097)
+        if (
+            res.status != 200
+            or len(data) > 4096
+            or not hmac.compare_digest(
+                sign(f"response\n{nonce}\n".encode() + data),
+                res.getheader("X-Garden-Signature", ""),
+            )
+        ):
+            raise ValueError("Device rejected request or signature mismatch")
+        return validate(json.loads(data))
+    finally:
+        conn.close()
