@@ -15,6 +15,10 @@ Auto-Garden is a self-hosted dashboard and monitoring server for Raspberry Pi Pi
 
 Auto-Garden runs locally with Docker Compose. Monitoring works without a cloud account, Home Assistant, MQTT or Zigbee. External notifications use only the destinations you configure.
 
+### Planning equipment by area
+
+One Pico W can handle several equipment demands, or you can assign separate controllers to different areas. Today the thermostat supports heating, cooling, circulation and two humidity outputs. [Independent lighting and ventilation](/sickprodigy/Raspberry-Pi-Pico-Thermostat/issues/27) and [dashboard channel planning](/sickprodigy/Auto-Garden/issues/35) are planned. A circuit label in a plan cannot establish electrical capacity or isolation. See the [controller hardware notes](/sickprodigy/Raspberry-Pi-Pico-Thermostat/src/branch/main/README.md#planning-an-eight-channel-controller).
+
 ## Using the dashboard
 
 - **Overview** shows temperatures, reading age and heating and cooling status for the selected area. A controller can be online while a sensor reading is stale.
