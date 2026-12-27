@@ -33,7 +33,7 @@ const ago = (n) =>
     : n < 3600
       ? Math.floor(n / 60) + "m ago"
       : Math.floor(n / 3600) + "h ago";
-const offline = (b) => !b.contact || data.now - b.contact >= 90;
+const offline = (b) => !b.contact || data.now - b.contact >= data.offline;
 const pill = (label, warn = false) =>
   `<span class="pill ${warn ? "warn" : ""}">${esc(label)}</span>`;
 const btn = (label, action, id = "") =>
@@ -79,6 +79,8 @@ function controller(b) {
  ${
    b.contact
      ? `<p>${s.mode === "hold" ? "Hold" : "Automatic"} · Heat ${temp(s.heat)} · Cool ${temp(s.cool)}</p>
+ <small>Firmware ${esc(s.firmware || "unknown")} · API v${esc(s.v)} compatible</small>
+ ${s.runtime_seconds ? "<small>Commanded hours · " + s.runtime_seconds.map((v, i) => ["Heat", "Cool", "Fan / demand"][i] + " " + (v / 3600).toFixed(1)).join(" · ") + "</small>" : ""}
  <small>Free heap ${(s.free / 1024).toFixed(1)} KiB · API low ${(s.low / 1024).toFixed(1)} KiB</small>`
      : ""
  }
@@ -150,7 +152,7 @@ function draw() {
   const cards = list
     .map(({ b, name, r }, i) => {
       const elapsed = r ? data.now - b.contact + r[1] : null;
-      const stale = offline(b) || !r || elapsed > 120;
+      const stale = offline(b) || !r || elapsed > data.stale;
       return `<button class="reading" data-sample="${i}"><span class="row">${esc(name)}${pill(stale ? "Stale" : "Fresh", stale)}</span><b class="value">${r ? reading(name, r[0]) : "—"}</b><small>${title(b)} · ${r ? ago(elapsed) : "No reading"}</small></button>`;
     })
     .join("");
@@ -213,10 +215,11 @@ async function plot({ b, name }, el) {
   ]);
   const path = coords
     .map(
-      (p, i) => (!i || points[i][0] - points[i - 1][0] > 120 ? "M" : "L") + p,
+      (p, i) =>
+        (!i || points[i][0] - points[i - 1][0] > data.stale ? "M" : "L") + p,
     )
     .join(" ");
-  el.innerHTML = `<svg class="chart" viewBox="0 0 600 100" preserveAspectRatio="none" aria-label="Reading history"><path d="${path}" fill="none" stroke="#25825c" stroke-width="2" vector-effect="non-scaling-stroke"/>${coords.map(([x, y], i) => (!i || points[i][0] - points[i - 1][0] > 120 ? `<circle cx="${x}" cy="${y}" r="3" fill="#25825c"/>` : "")).join("")}</svg>
+  el.innerHTML = `<svg class="chart" viewBox="0 0 600 100" preserveAspectRatio="none" aria-label="Reading history"><path d="${path}" fill="none" stroke="#25825c" stroke-width="2" vector-effect="non-scaling-stroke"/>${coords.map(([x, y], i) => (!i || points[i][0] - points[i - 1][0] > data.stale ? `<circle cx="${x}" cy="${y}" r="3" fill="#25825c"/>` : "")).join("")}</svg>
  <small class="row"><span>${datetime(start)}</span><span>${datetime(data.now)}</span></small>
  <p>Low ${reading(name, low)} · High ${reading(name, high)} · ${points.length} samples</p><button>Download CSV</button>`;
   el.querySelector("button").onclick = () => {

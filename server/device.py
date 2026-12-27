@@ -41,6 +41,14 @@ def validate(s):
         or s.get("mode") not in ("auto", "hold")
     ):
         raise ValueError("Incompatible controller")
+    if "runtime_seconds" in s:
+        counters = s["runtime_seconds"]
+        if (
+            not isinstance(counters, list)
+            or len(counters) != 3
+            or not all(type(x) == int and x >= 0 for x in counters)
+        ):
+            raise ValueError("Invalid runtime counters")
     board = s.get("board")
     if board is not None and (
         not isinstance(board, str) or not re.fullmatch("[0-9a-f]{8,64}", board)

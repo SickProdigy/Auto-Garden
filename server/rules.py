@@ -39,9 +39,14 @@ def validate(obj, status):
     }
 
 
-def evaluate(rule, status, age, now, active=False, last=None):
+def evaluate(rule, status, age, now, active=False, last=None, offline=90, stale=120):
     sample = status.get("sensors", {}).get(rule["sensor"])
-    if not sample or not 0 <= age < 90 or sample[1] + age > 120 or status.get("fault"):
+    if (
+        not sample
+        or not 0 <= age < offline
+        or sample[1] + age > stale
+        or status.get("fault")
+    ):
         return "Skip unavailable input"
     if rule["condition"] == "automatic" and (
         status.get("mode") != "auto" or status.get("alarm")

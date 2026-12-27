@@ -7,7 +7,10 @@ from . import rules
 
 
 class Store:
-    def __init__(self, path, channels):
+    def __init__(self, path, channels, offline=90, stale=120):
+        if any(type(n) != int or not 30 <= n <= 86400 for n in (offline, stale)):
+            raise ValueError("Set outage and reading thresholds to 30–86400 seconds")
+        self.offline, self.stale = offline, stale
         self.path = path
         self.channels = channels
         with self.db() as db:
@@ -81,20 +84,22 @@ class Store:
                 db.execute(
                     "UPDATE devices SET failures=failures+1 WHERE id=?", (ident,)
                 )
-                if now - (d["contact"] or d["created"]) < 90:
+                if now - (d["contact"] or d["created"]) < self.offline:
                     return
                 reasons = old | {"Controller offline"}
             else:
                 reasons = set()
                 if status.get("alarm"):
                     reasons.add("Local protection " + status["alarm"])
+                if status.get("filter_due") is True:
+                    reasons.add("Filter service due")
                 prev = json.loads(d["status"] or "{}").get("sensors", {})
                 db.execute(
                     "UPDATE devices SET contact=?,status=?,failures=0 WHERE id=?",
                     (now, json.dumps(status), ident),
                 )
                 for name, r in status["sensors"].items():
-                    if r is None or r[1] > 120:
+                    if r is None or r[1] > self.stale:
                         reasons.add(name + " reading stale")
                         reasons.update(
                             x
@@ -117,7 +122,14 @@ class Store:
                 ).fetchall():
                     rule = json.loads(row["spec"])
                     decision = rules.evaluate(
-                        rule, status, 0, now, row["latched"], row["last"]
+                        rule,
+                        status,
+                        0,
+                        now,
+                        row["latched"],
+                        row["last"],
+                        self.offline,
+                        self.stale,
                     )
                     if decision not in ("Trigger", "Recover"):
                         continue

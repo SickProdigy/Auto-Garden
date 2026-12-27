@@ -69,3 +69,20 @@ Choose **Controllers → Rules** to configure one rule per reported sensor. Set 
 A rule triggers at its threshold. An above rule recovers at threshold minus hysteresis. A below rule recovers at threshold plus hysteresis. Cooldown runs from the last trigger. Latches and timestamps survive a restart. A missing, stale or faulted sample leaves the latch unchanged. Automatic-only rules also pause during a hold or emergency override. Events appear under Alarms. Editing a rule resets its latch. Rules never send relay commands, queue actions for disconnected devices or depend on another controller to maintain local equipment protection.
 
 To repeat the host-only signed HTTP burst, run `GARDEN_TEST_READS=1000 python -m unittest discover -s tests -p test_pair.py` with both repositories side by side. This uses loopback sockets and a fixed test sensor. It cannot measure Pico heap, radio reliability or equipment timing. The physical benchmark CSV includes response body size and, with diagnostics enabled, boot free and allocated heap, sampled request low, maximum control gap and idle heap after collection.
+
+## Health policy
+
+Set optional integer `offline_seconds` and `stale_seconds` values in garden.json to change the 90 and 120 second defaults. Each accepts 30 through 86400 seconds. Controller contact age and sensor sample age are independent. The same cutoffs apply to graphs, rules, status and alarms. The controller view shows firmware family, API version and optional commanded runtime counters. Filter service due generates one alarm until a local reset.
+
+## Isolated staging
+
+For a temporary local stack with a separate SQLite volume and a private configuration volume, use this from the checkout with a newly generated garden.json containing no notification channels. Set the Compose project name as shown so the setup helper uses the matching locally built image.
+
+```sh
+export COMPOSE_PROJECT_NAME=auto-garden-stage COMPOSE_FILE=compose.yaml:compose.stage.yaml
+docker compose build --builder server-isolated dashboard
+docker compose run -T --no-deps --pull never --rm stage-config < garden.json
+docker compose up -d --no-build --wait dashboard
+```
+
+The one-time helper refuses to overwrite an existing configuration. Staging continues using its private copy if the host file changes. Skip the helper for subsequent starts. The dashboard binds only to loopback and has no automatic restart policy. Use `docker compose down` with the same project and files to stop staging and retain its volumes.

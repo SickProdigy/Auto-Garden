@@ -236,3 +236,50 @@ class Test(unittest.TestCase):
         self.assertEqual(
             len([e for e in self.get()["events"] if "Trigger" in e["message"]]), 2
         )
+
+    def test_thresholds(self):
+        store = Store(self.path, {}, offline=45, stale=60)
+        now = int(time.time())
+        store.record(1, status(), now)
+        store.record(1, None, now + 44)
+        self.assertFalse(self.get()["events"])
+        store.record(1, None, now + 45)
+        store = Store(self.path, {}, offline=45, stale=60)
+        store.record(1, None, now + 80)
+        store.record(1, status(), now + 81)
+        store.record(1, None, now + 90)
+        store.record(1, status(), now + 92)
+        self.assertEqual(len(self.get()["events"]), 2)
+        store.record(
+            1,
+            dict(status(), sensors={"inside": [70, 61, 2]}, filter_due=True),
+            now + 102,
+        )
+        self.assertCountEqual(
+            self.get()["devices"][0]["alerts"],
+            ["inside reading stale", "Filter service due"],
+        )
+        with self.assertRaises(ValueError):
+            Store(self.path, {}, offline=0)
+
+    def test_parallel_reconnect(self):
+        self.post("register", dict(self.reg, name="Tent", host="192.168.2.7"))
+
+        def exchange(row):
+            if row["id"] == 1:
+                raise TimeoutError()
+            return dict(
+                status(), board="11112222", sensors={"humidity_inside": [60, 1, 1]}
+            )
+
+        with patch("server.device.exchange", side_effect=exchange):
+            self.app.poll_once()
+        failed, good = self.get()["devices"]
+        self.assertEqual(failed["failures"], 1)
+        self.assertIn("humidity_inside", good["status"]["sensors"])
+        with patch(
+            "server.device.exchange",
+            side_effect=lambda d: status() if d["id"] == 1 else exchange(d),
+        ):
+            self.app.poll_once()
+        self.assertTrue(all(d["contact"] for d in self.get()["devices"]))

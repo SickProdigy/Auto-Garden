@@ -14,12 +14,12 @@ from .discovery import Listener
 from .store import Store
 
 
-def create(path, password, channels, workers=False):
+def create(path, password, channels, workers=False, offline=90, stale=120):
     if not isinstance(password, str) or len(password) < 16:
         raise ValueError("Configure a password of at least 16 characters")
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 4096
-    store = Store(path, channels)
+    store = Store(path, channels, offline, stale)
     listener = Listener()
     locks = [threading.Lock() for _ in range(128)]
 
@@ -106,6 +106,8 @@ def create(path, password, channels, workers=False):
             )
         return {
             "devices": devices,
+            "offline": offline,
+            "stale": stale,
             "suggestions": listener.recent(),
             "events": events,
             "channels": list(channels),
@@ -201,7 +203,7 @@ def create(path, password, channels, workers=False):
                 same = existing and json.loads(existing["spec"]) == rule
                 if action == "preview":
                     now = int(time.time())
-                    age = now - (d["contact"] or 0) if not d["failures"] else 999
+                    age = now - (d["contact"] or 0) if not d["failures"] else offline
                     return {
                         "decision": rules.evaluate(
                             rule,
@@ -210,6 +212,8 @@ def create(path, password, channels, workers=False):
                             now,
                             existing["latched"] if same else False,
                             existing["last"] if same else None,
+                            offline,
+                            stale,
                         )
                     }
                 if not same:
@@ -346,7 +350,14 @@ if __name__ == "__main__":
     with open("/run/garden.json") as file:
         config = json.load(file)
     serve(
-        create("/data/garden.db", config["password"], config.get("channels", {}), True),
+        create(
+            "/data/garden.db",
+            config["password"],
+            config.get("channels", {}),
+            True,
+            config.get("offline_seconds", 90),
+            config.get("stale_seconds", 120),
+        ),
         host="0.0.0.0",
         port=8080,
     )
