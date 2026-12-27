@@ -97,16 +97,34 @@ function draw() {
   area.hidden = !group.length;
   const hero = `<section class="hero">${artwork}<div><span class="kicker">AUTO-GARDEN &nbsp; / &nbsp; LOCAL</span>
  <h1>${esc(area.value || "Your garden")}</h1>${group.length ? `<p>${group.filter((b) => !offline(b)).length} of ${group.length} controllers online · ${group.reduce((n, b) => n + b.alerts.length, 0)} active alerts</p>` : "<p>Connect a Pico to start collecting readings.</p>"}</div></section>`;
+  const suggestions = (data.suggestions || [])
+    .map((s, index) => {
+      const paired = data.devices.find((d) => d.board === s.board);
+      if (paired?.host === s.host) return "";
+      return (
+        "<article>Unverified announcement · " +
+        esc(s.board) +
+        " · " +
+        esc(s.host) +
+        " " +
+        (paired
+          ? "Review address in Edit for " + title(paired)
+          : btn("Review", "review", index)) +
+        "</article>"
+      );
+    })
+    .join("");
   if (!group.length) {
     view.innerHTML =
       hero +
-      `<article><h2>Pair your first controller</h2><p>Enable the garden API on your Pico and enter its private address and pairing key. Controllers with the same area name appear together.</p>${buttonAdd}</article>`;
+      `<article><h2>Pair your first controller</h2><p>Enable the garden API on your Pico and enter its private address and pairing key. Controllers with the same area name appear together.</p>${buttonAdd}</article>${suggestions}`;
     return;
   }
   if (page === "#controllers") {
     view.innerHTML =
       hero +
       buttonAdd +
+      suggestions +
       `<div class="grid">${group.map(controller).join("")}</div>`;
     return;
   }
@@ -218,7 +236,12 @@ async function plot({ b, name }, el) {
   };
 }
 view.addEventListener("click", (e) => {
-  const { action, id } = e.target.dataset;
+  let { action, id } = e.target.dataset;
+  const candidate = action === "review" ? data.suggestions[+id] : null;
+  if (candidate) {
+    action = "register";
+    id = "";
+  }
   if (!action) return;
   const b = data.devices.find((d) => d.id === +id);
   const field = (name, label, v = "", attrs = "required") =>
@@ -236,7 +259,11 @@ view.addEventListener("click", (e) => {
             b ? "Save controller" : "Add controller",
             field("name", "Controller name", b?.name) +
               field("area", "Growing area", area.value) +
-              field("host", "Private IPv4 address", b?.host) +
+              field(
+                "host",
+                "Private IPv4 address",
+                candidate?.host || b?.host,
+              ) +
               field(
                 "secret",
                 b ? "New key (blank keeps current key)" : "Pairing key",
@@ -282,6 +309,7 @@ view.addEventListener("click", (e) => {
       obj = Object.fromEntries(new FormData(form));
     for (const key of ["minimum", "maximum", "heat", "cool"])
       if (key in obj) obj[key] = obj[key] === "" ? null : Number(obj[key]);
+    if (candidate) obj.board = candidate.board;
     if (action === "access") obj.allow = !b.control;
     if (action === "hold")
       obj.expected = [b.status.heat, b.status.cool, b.status.seconds];

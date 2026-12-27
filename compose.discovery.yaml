@@ -1,0 +1,6 @@
+services:
+  dashboard:
+    environment:
+      GARDEN_DISCOVERY: "1"
+    ports:
+      - "${GARDEN_LAN_IP:?Provide the private Debian interface address}:9818:9818/udp"

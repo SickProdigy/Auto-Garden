@@ -11,6 +11,7 @@ from waitress import serve
 
 from . import alarms, device, plans
 from .store import Store
+from .discovery import Listener
 
 
 def create(path, password, channels, workers=False):
@@ -19,6 +20,7 @@ def create(path, password, channels, workers=False):
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 4096
     store = Store(path, channels)
+    listener = Listener()
     locks = [threading.Lock() for _ in range(128)]
 
     def lock(i):
@@ -98,6 +100,7 @@ def create(path, password, channels, workers=False):
             )
         return {
             "devices": devices,
+            "suggestions": listener.recent(),
             "events": events,
             "channels": list(channels),
             "now": int(time.time()),
@@ -141,7 +144,8 @@ def create(path, password, channels, workers=False):
 
     @app.post("/api/register")
     def register():
-        name, area, host, secret = identity(fields())
+        obj = fields()
+        name, area, host, secret = identity(obj)
         with store.db() as db:
             cur = db.execute(
                 "INSERT OR IGNORE INTO devices(name,area,host,secret,created) VALUES(?,?,?,?,?)",
@@ -149,6 +153,17 @@ def create(path, password, channels, workers=False):
             )
             if not cur.rowcount:
                 return "Address already registered", 409
+            expected = obj.get("board")
+            if expected:
+                if {"board": expected, "host": host} not in listener.recent():
+                    abort(409)
+                try:
+                    db.execute(
+                        "INSERT INTO enrollment(device,board) VALUES(?,?)",
+                        (cur.lastrowid, expected),
+                    )
+                except sqlite3.IntegrityError:
+                    abort(409)
             return {"id": cur.lastrowid}, 201
 
     @app.post("/api/<int:i>/<action>")
@@ -275,8 +290,11 @@ def create(path, password, channels, workers=False):
                 app.logger.error("Worker failed: %s", fn.__name__)
             time.sleep(interval)
 
+    app.discovery = listener
     app.poll_once = cycle
     if workers:
+        if os.getenv("GARDEN_DISCOVERY") == "1":
+            threading.Thread(target=listener.run, daemon=True).start()
         for fn, delay in [(cycle, 15), (lambda: store.deliver(alarms.send), 5)]:
             threading.Thread(target=repeat, args=(fn, delay), daemon=True).start()
     return app

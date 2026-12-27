@@ -183,3 +183,25 @@ class Test(unittest.TestCase):
         self.assertIsNone(self.get()["devices"][1]["status"].get("board"))
         self.store.record(1, dict(status(), board="12345678"))
         self.assertEqual(self.get()["devices"][0]["failures"], 1)
+
+    def test_discovery(self):
+        recv = self.app.discovery.receive
+        recv(b"AutoGarden 2 abcdef12", "192.168.2.9")
+        recv(b"AutoGarden 1 abcdef12", "127.0.0.1")
+        self.assertEqual(self.get()["suggestions"], [])
+        recv(b"AutoGarden 1 abcdef12", "192.168.2.9")
+        self.assertEqual(len(self.get()["devices"]), 1)
+        candidate = self.get()["suggestions"][0]
+        self.assertEqual(
+            self.post("register", dict(self.reg, **candidate)).status_code, 201
+        )
+        recv(b"AutoGarden 1 abcdef12", "192.168.2.12")
+        self.assertEqual(
+            self.post(
+                "register", dict(self.reg, **self.get()["suggestions"][0])
+            ).status_code,
+            409,
+        )
+        self.assertEqual(len(self.get()["devices"]), 2)
+        with patch("server.discovery.time.monotonic", return_value=10**12):
+            self.assertEqual(self.get()["suggestions"], [])
