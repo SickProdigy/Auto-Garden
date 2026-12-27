@@ -380,17 +380,31 @@ setInterval(() => {
 
 function editPlan(board, field) {
   const draft = board.draft || { pins: board.status.pins || {}, schedules: [] };
-  const roles = [
-    "inside",
-    "outside",
-    "heat",
-    "cool",
-    "humidity_inside",
-    "humidity_outside",
-    "fan",
-    "humidifier",
-    "dehumidifier",
-  ];
+  const outputs = ["heat","cool","fan","humidifier","dehumidifier","intake","exhaust","light_a","light_b"];
+  const inputs = ["inside","outside","humidity_inside","humidity_outside","soil","sda","scl","up","down","resume"];
+  const roles = inputs.concat(outputs);
+  const pin = k => field(k, k.replaceAll("_"," ")+" GPIO",draft.pins[k],'type="number" min="0" max="28"');
+  function relay(k) {
+    const ch = draft.channels?.find(x=>x.role===k);
+    return `<fieldset><legend>${k.replaceAll("_"," ")}</legend>${pin(k)}
+      ${field("ch_"+k,"Channel (blank for auto)",ch?.channel,'type="number" min="1" max="8"')}
+      ${field("label_"+k,"Circuit label",draft.circuit_labels?.[k],'maxlength="40"')}
+      <label>Active level<select name="level_${k}"><option>High</option><option ${ch?.active_low?"selected":""}>Low</option></select></label></fieldset>`;
+  }
+  function light(k) {
+    const rows = draft.equipment?.[k]?.periods || [];
+    const text=rows.map(([days,a,b])=>days.join("")+" "+a+" "+b).join("\n");
+    return `<label>${k.replace("_"," ")}<textarea name="periods_${k}" rows="3" placeholder="0123456 08:00 20:00">${esc(text)}</textarea></label>`;
+  }
+  function vent(k) {
+    const r = draft.equipment?.[k] || {};
+    const n='type="number" step="any"';
+    return `<fieldset><legend>${k}</legend><label>Start on<select name="trigger_${k}"><option value="temperature_f">Temperature °F</option><option value="humidity" ${r.humidity!=null?"selected":""}>Humidity %</option></select></label>
+      ${field("start_"+k,"Threshold",r.temperature_f??r.humidity,n)}
+      ${field("band_"+k,"Band",r.band??2,n)}
+      ${field("min_on_"+k,"Minimum on (seconds)",r.min_on??60,n)}
+      ${field("min_off_"+k,"Minimum off (seconds)",r.min_off??60,n)}</fieldset>`;
+  }
   const rows = Array.from({ length: 4 }, (_, i) => {
     const r = draft.schedules[i] || {};
     return (
@@ -411,7 +425,14 @@ function editPlan(board, field) {
   });
   $("#detail").innerHTML =
     `<h2>${title(board)} · Plan</h2><p>Draft only. Pins start with reported assignments. Enter a default schedule below. Leave unused roles and periods blank.</p><p>One device per pin · GP0–22 or GP26–28 · four periods maximum. ${board.contact ? "Last sampled low " + Math.round(board.status.low / 1024) + " KiB." : ""} Verify available memory on the board.</p>
- <form id="plan">${roles.map((role) => field(role, role.replaceAll("_", " "), draft.pins[role], 'type="number"')).join("")}${rows.join("")}<p role="alert"></p><button>Save draft</button></form>
+ <form id="plan">${field("capacity","Available channels",draft.channel_count??8,'type="number" min="1" max="8" required')}
+ <h3>Inputs and panel</h3><div class="plan-grid">${inputs.map(pin).join("")}</div>
+ <h3>Relay assignments</h3><small>Circuit labels are notes only. Clear the GPIO to omit a role.</small>
+ <div class="plan-grid">${outputs.map(relay).join("")}</div>
+ <h3>Lighting windows</h3><small>One period per line. Enter weekday digits (0 Monday to 6 Sunday), start and end. Overnight windows are allowed.</small>
+ ${light("light_a")}${light("light_b")}
+ <h3>Ventilation</h3><small>Leave the threshold empty to disable.</small><div class="plan-grid">${vent("intake")}${vent("exhaust")}</div>
+ <h3>Climate periods</h3>${rows.join("")}<p role="alert"></p><button>Save draft</button></form>
  ${board.draft ? '<button id="download">Export saved JSON</button>' : ""}`;
   modal.showModal();
   if (board.draft)
@@ -440,7 +461,42 @@ function editPlan(board, field) {
           ac_target: Number(values["cool" + i]),
         });
     try {
-      await api(board.id + "/draft", { pins, schedules });
+      const channels=[], circuit_labels={}, equipment={};
+      const capacity=Number(values.capacity);
+      const used = new Set();
+      const active=outputs.filter(k=>pins[k]!=null);
+      if(active.length>capacity) throw Error("Too many relay assignments");
+      for(const role of active) {
+        const n=Number(values["ch_"+role]);
+        if(n) {
+          if(used.has(n)||n>capacity) throw Error("Check relay channel "+n);
+          used.add(n);
+        }
+        const area=draft.channels?.find(x=>x.role===role)?.area || board.area.slice(0,32);
+        channels.push({role,channel:n,area,active_low:values["level_"+role]==="Low"});
+        if(values["label_"+role]) circuit_labels[role]=values["label_"+role];
+      }
+      for(const ch of channels) if(!ch.channel) {
+        let n=1;
+        while(used.has(n)) n++;
+        ch.channel=n;
+        used.add(n);
+      }
+      for(const k of ["light_a","light_b"]) {
+        const text=values["periods_"+k].trim();
+        if(text) equipment[k]={periods:text.split(/\n/).map(line=>{
+          const parts=line.trim().split(/\s+/);
+          if(parts.length!==3 || !/^[0-6]+$/.test(parts[0])) throw Error("Use weekdays and two times for "+k);
+          return [Array.from(parts[0],Number),parts[1],parts[2]];
+        })};
+      }
+      for(const k of ["intake","exhaust"]) {
+        if(values["start_"+k]) equipment[k]={
+          [values["trigger_"+k]]:Number(values["start_"+k]),
+          band:Number(values["band_"+k]),min_on:Number(values["min_on_"+k]),min_off:Number(values["min_off_"+k])
+        };
+      }
+      await api(board.id + "/draft", { pins, schedules, channels, channel_count:capacity, circuit_labels, equipment });
       modal.close();
       await refresh();
     } catch (err) {

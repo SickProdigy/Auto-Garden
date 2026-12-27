@@ -338,3 +338,41 @@ class Telemetry(unittest.TestCase):
             sample["equipment"]["light_a"]["command"] = True
             with self.assertRaises(ValueError):
                 device.validate(sample)
+
+    def test_full_plan(self):
+        from server.plans import plan
+
+        data = dict(
+            pins=dict(
+                inside=10,
+                heat=16,
+                cool=15,
+                humidity_inside=12,
+                humidifier=18,
+                dehumidifier=19,
+                intake=4,
+                exhaust=5,
+                light_a=2,
+                light_b=3,
+            ),
+            schedules=[dict(name="Day", time="08:00", heater_target=68, ac_target=76)],
+            circuit_labels={"light_b": "East"},
+            channels=[dict(role="heat", channel=8, active_low=True)],
+            equipment=dict(
+                intake=dict(temperature_f=72),
+                exhaust=dict(humidity=75),
+                light_a=dict(periods=[[[0, 1], "22:00", "02:00"]]),
+            ),
+        )
+        saved = plan(data)
+        self.assertEqual(len(saved["channels"]), 8)
+        self.assertEqual(saved["circuit_labels"], {"light_b": "East"})
+        for patch in (
+            dict(pins=dict(data["pins"], fan=17)),
+            dict(channel_count=7),
+            dict(channels=data["channels"] * 2),
+            dict(equipment=dict(intake=dict(humidity=120))),
+            dict(equipment=dict(light_b=dict(periods=[[[0], "12:00", "12:00"]]))),
+        ):
+            with self.assertRaises(ValueError):
+                plan(dict(data, **patch))

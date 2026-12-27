@@ -48,6 +48,12 @@ const assert = require("node:assert/strict");
         inside: "10",
         heat: "16",
         cool: "16",
+        light_a: "2",
+        ch_light_a: "3",
+        label_light_a: "Lighting A",
+        periods_light_a: "0123456 21:00 04:00",
+        intake: "3",
+        start_intake: "78",
         time0: "06:00",
         heat0: "68",
         cool0: "74",
@@ -58,6 +64,10 @@ const assert = require("node:assert/strict");
       await page.fill("#plan [name=cool]", "15");
       await page.click("#plan button");
       await page.waitForSelector("#plan button", { state: "hidden" });
+      await page.click("[data-action=draft]");
+      assert.equal(await page.inputValue("[name=periods_light_a]"), "0123456 21:00 04:00");
+      await check();
+      await page.keyboard.press("Escape");
       await page.click("[data-action=rule]");
       await page.fill("[name=threshold]", "72");
       await page.click("#automation [value=preview]");

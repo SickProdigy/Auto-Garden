@@ -92,3 +92,11 @@ The one-time helper refuses to overwrite an existing configuration. Staging cont
 Controllers shows the firmware identifier and the API version observed at the last compatible contact. A signed unsupported API version displays a warning until the next compatible poll or server restart. Poll failures block changes. Historical samples and enrollment remain intact.
 
 There is no remote installer. Before any future installation, require operator approval for the exact board and artifact, verify its publisher and digest against a trusted release manifest, and check the hardware profile and API version. Keep a private copy of the complete board configuration and last working firmware for rollback. A portable settings export intentionally omits credentials. Test with equipment disconnected. After interruption, leave outputs disconnected, restore the previous firmware and matching configuration over USB, and verify local control and signed identity before enabling controls. Never retry a pending hold after recovery.
+
+### Relay plans and history
+
+Open a controller’s Plan editor to map GPIOs, available channels and active levels. Circuit labels are installation notes. They never establish circuit capacity, isolation or breaker state. Assign each physical load to exactly one controller. The editor validates assignments within one board and cannot detect shared wiring between boards.
+
+Lighting windows use weekdays 0–6 (Monday through Sunday) followed by local start and end times, one window per line. For example, `01234 22:00 06:00` starts Monday through Friday and continues overnight. Each ventilation rule uses one threshold, a band and two minimum intervals. Exported JSON is a draft for review. Keep calibration, credentials and device-specific safety settings on the Pico. Never replace a private configuration with a draft.
+
+History includes sampled output commands. A transition can occur between polls. The charts show the controller's request without confirming actual load operation. Offline samples are never inferred. A controller continues its saved local rules without waiting for a server action.

@@ -17,7 +17,7 @@ Auto-Garden runs locally with Docker Compose. Monitoring works without a cloud a
 
 ### Planning equipment by area
 
-One Pico W can handle several equipment demands, or you can assign separate controllers to different areas. Today the thermostat supports heating, cooling, circulation and two humidity outputs. [Independent lighting and ventilation](/sickprodigy/Raspberry-Pi-Pico-Thermostat/issues/27) and [dashboard channel planning](/sickprodigy/Auto-Garden/issues/35) are planned. A circuit label in a plan cannot establish electrical capacity or isolation. See the [controller hardware notes](/sickprodigy/Raspberry-Pi-Pico-Thermostat/src/branch/main/README.md#planning-an-eight-channel-controller).
+One Pico W can handle several equipment demands, or you can assign separate controllers to different areas. The Pico firmware supports up to eight assigned channels across heating, cooling, circulation, humidity, ventilation and lighting. [Plan assignments](/sickprodigy/Auto-Garden/issues/35) in the controller editor. The server saves drafts for review. Only the Pico runs the local rules. See PROFILES.md in the [controller repository](/sickprodigy/Raspberry-Pi-Pico-Thermostat) for setup and bench limitations.
 
 ## Using the dashboard
 
