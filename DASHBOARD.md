@@ -1,0 +1,53 @@
+# Auto-Garden server
+
+The dashboard starts empty and only shows readings received from paired controllers. One Pico can manage an area, or boards sharing an area name appear together. Version 1 supports the [Pico Thermostat](/sickprodigy/Raspberry-Pi-Pico-Thermostat) temperature and equipment model. The older main.py in this repository predates the signed API.
+
+## Start on Debian
+
+Use a private location for garden.json. The container runs as UID 10001 and needs read access to this file. Here is one way to generate a random password on a host with Docker. The configuration stays outside the image. The command refuses to overwrite an existing file.
+
+```sh
+umask 077
+python3 -c 'import json,secrets; json.dump({"password":secrets.token_urlsafe(32),"channels":{}},open("garden.json","x"))'
+setfacl -m u:10001:r garden.json
+docker compose build --builder server-isolated dashboard
+docker compose up -d --no-build dashboard
+docker compose ps
+```
+
+For a file created as mode 0600 by a different UID, grant UID 10001 read access **before starting** with `setfacl -m u:10001:r garden.json` or use an equivalent restricted host ACL. The compose file accepts GARDEN_CONFIG for an alternative path. Other Docker hosts can select their own builder.
+
+Open <http://127.0.0.1:8187/> on Debian and sign in as admin with the generated password. For a remote browser, forward the port through SSH or use a trusted TLS reverse proxy. The dashboard uses HTTP Basic authentication. Keep it on loopback without TLS. GARDEN_PORT changes the host port. The service uses the existing Docker bridge and the history volume for SQLite. Protect that volume and backups because they include pairing keys. Run one instance per database. Stop with `docker compose down` to retain history.
+
+## Pair and monitor
+
+1. Follow AUTO-GARDEN.md in the thermostat repository. Use a unique 32-byte key on each Pico. Start read-only on an isolated network. The Pico's original HTTP interface remains unauthenticated. Signed API requests and responses are not encrypted.
+2. Choose **Add controller** and enter a name, area, private IPv4 address and 64-character hex key. Wait for the first successful poll. A wrong key, unreachable board or unsupported firmware leaves the entry awaiting contact. Use **Edit** to update an address or rotate a key without losing history. Revoke the previous key on the Pico as well.
+3. Select a reading to inspect its graph. History offers 1 hour, 6 hours, 24 hours and 7 days. CSV uses UTC and Fahrenheit. The display can switch units. Settings forms use Fahrenheit. Local history and alarms are retained for 90 days. Removing a controller deletes its server records.
+4. Set inside temperature limits under **Controllers**. The server polls in parallel, waits 15 seconds between rounds and stores distinct samples. It marks a controller offline after 90 seconds without contact and treats samples older than 120 seconds as stale. Graphs leave gaps for outages over 120 seconds. A stale sample cannot clear an active temperature alarm.
+5. Timed holds are available only when explicitly enabled on a reachable board in automatic mode. The server checks the current targets and duration again before submitting. The Pico decides whether to accept a hold. Continue editing schedules locally. There are no direct equipment switches.
+
+## Alarm delivery
+
+The local alarm log requires no provider. Configure any subset of these channels in garden.json, retaining the generated password. Replace placeholders privately. Restart the service after changing configuration. If the file was replaced, recreate the dashboard container with `docker compose up -d --no-build --force-recreate dashboard`.
+
+```json
+{
+  "password": "<generated password>",
+  "channels": {
+    "discord": {"url": "https://discord.com/api/webhooks/<id>/<token>"},
+    "email": {"host":"smtp.example.org","port":465,"username":"<user>","password":"<mail password>","from":"garden@example.org","to":"owner@example.org"},
+    "sms": {"url":"https://gateway.example.org/send","token":"<gateway token>","to":"<destination>"}
+  }
+}
+```
+
+Email uses SMTP over TLS. Omit username and password for a trusted relay without login. SMS requires an HTTPS gateway accepting a Bearer token and a JSON POST with to and message fields. It can be self-hosted. SMS service and carrier fees are external. HTTP success means gateway acceptance. No delivery receipt is inferred.
+
+Each threshold crossing, stale sensor, outage and recovery generates one event per state change. Deliveries run separately with up to five attempts. A crash between sending and recording acceptance can cause a duplicate. Server outages prevent polling and messaging. Short events between polls can be missed. Keep equipment protections and critical alarms local.
+
+## Verification
+
+Install requirements.txt in a Python 3.12 virtual environment. Run `python -m unittest discover -s tests`. The loopback integration test uses the adjacent Raspberry-Pi-Pico-Thermostat checkout when available. For browser tests start `PYTHONPATH=. python tests/browser_server.py` then run `node tests/dashboard.cjs` with Playwright and Chromium installed. CHROME can select a browser executable. Test fixtures never run in the service.
+
+Run `python3 -m server.benchmark DEVICE_IP > readings.csv` for the physical board trial. Follow the thermostat bench guide for baseline comparison and acceptance checks.

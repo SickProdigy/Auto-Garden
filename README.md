@@ -1,5 +1,7 @@
 # 🌱 Auto Garden
 
+> **[Auto-Garden server and dashboard](DASHBOARD.md)** · Pair Pico controllers, review readings, configure alerts and manage timed holds. The firmware guide below describes the original standalone controller.
+
 > Automated climate control system using Raspberry Pi Pico W with web interface and scheduling
 
 ## Recent Updates
