@@ -51,3 +51,9 @@ Each threshold crossing, stale sensor, outage and recovery generates one event p
 Install requirements.txt in a Python 3.12 virtual environment. Run `python -m unittest discover -s tests`. The loopback integration test uses the adjacent Raspberry-Pi-Pico-Thermostat checkout when available. For browser tests start `PYTHONPATH=. python tests/browser_server.py` then run `node tests/dashboard.cjs` with Playwright and Chromium installed. CHROME can select a browser executable. Test fixtures never run in the service.
 
 Run `python3 -m server.benchmark DEVICE_IP > readings.csv` for the physical board trial. Follow the thermostat bench guide for baseline comparison and acceptance checks.
+
+## Controller permissions and planning
+
+A successful signed response binds the device entry to its board identifier. An unexpected identity cannot replace it, even after an address change. Older firmware without an identifier can still report readings but cannot receive holds. Control permission starts off. After bench validation, enable it on the board and select **Allow holds** for that controller. **Revoke holds** blocks subsequent server requests. Rotate the device key to revoke a previously shared credential. Changing the address or key also resets the server permission. This permission covers the signed API only. Keep the original local interface isolated.
+
+Under **Controllers → Plan**, check pin assignments and prepare up to four default schedule periods for a controller. Save checks pin conflicts and ranges. Reopen the plan to export a credential-free JSON fragment. Merge it into the private device configuration only after comparing against actual hardware. The editor does not write GPIO or schedule changes to live boards. It cannot determine available heap for untested combinations. Current roles cover the thermostat profiles. Generic irrigation control is not implemented.

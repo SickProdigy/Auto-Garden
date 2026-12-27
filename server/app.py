@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from flask import Flask, abort, request, send_from_directory
 from waitress import serve
 
-from . import alarms, device
+from . import alarms, device, plans
 from .store import Store
 
 
@@ -72,11 +72,14 @@ def create(path, password, channels, workers=False):
         with store.db() as db:
             devices = []
             for d in db.execute(
-                "SELECT id,name,area,host,minimum,maximum,contact,status,failures FROM devices ORDER BY area,name"
+                "SELECT id,name,area,host,minimum,maximum,contact,status,failures,board,control,draft FROM devices LEFT JOIN enrollment ON device=id ORDER BY area,name"
             ):
                 row = dict(d)
                 obj = json.loads(row["status"] or "{}")
-                row["can_hold"] = bool(obj.pop("challenge", None))
+                row["draft"] = json.loads(row["draft"] or "null")
+                row["can_hold"] = bool(
+                    obj.pop("challenge", None) and row["control"] and row["board"]
+                )
                 row["status"] = obj
                 row["alerts"] = [
                     r[0]
@@ -155,7 +158,26 @@ def create(path, password, channels, workers=False):
             d = db.execute("SELECT * FROM devices WHERE id=?", (i,)).fetchone()
             if not d:
                 abort(404)
-            if action == "remove":
+            access = db.execute(
+                "SELECT * FROM enrollment WHERE device=?", (i,)
+            ).fetchone()
+            if action == "draft":
+                try:
+                    draft = plans.plan(obj)
+                except ValueError as err:
+                    return str(err), 409
+                db.execute(
+                    "INSERT INTO enrollment(device,draft) VALUES(?,?) ON CONFLICT(device) DO UPDATE SET draft=excluded.draft",
+                    (i, json.dumps(draft)),
+                )
+            elif action == "access":
+                if not access or not access["board"]:
+                    return "Pair compatible firmware first", 409
+                db.execute(
+                    "UPDATE enrollment SET control=? WHERE device=?",
+                    (int(obj.get("allow") is True), i),
+                )
+            elif action == "remove":
                 db.execute("DELETE FROM devices WHERE id=?", (i,))
             elif action == "edit":
                 if not obj.get("secret"):
@@ -170,6 +192,7 @@ def create(path, password, channels, workers=False):
                 except sqlite3.IntegrityError:
                     return "Address already registered", 409
                 if changed:
+                    db.execute("UPDATE enrollment SET control=0 WHERE device=?", (i,))
                     db.execute(
                         "UPDATE devices SET contact=NULL,status=NULL,created=?,failures=0 WHERE id=?",
                         (int(time.time()), i),
@@ -184,6 +207,8 @@ def create(path, password, channels, workers=False):
                     "UPDATE devices SET minimum=?,maximum=? WHERE id=?", (lo, hi, i)
                 )
             elif action == "hold":
+                if not access or not access["board"] or not access["control"]:
+                    return "Enable timed holds for this paired controller first", 409
                 h, c = obj.get("heat"), obj.get("cool")
                 if not device.number(h) or not device.number(c) or h >= c:
                     abort(400)
@@ -192,7 +217,8 @@ def create(path, password, channels, workers=False):
                 try:
                     current = device.exchange(d)
                     if (
-                        not current.get("challenge")
+                        current.get("board") != access["board"]
+                        or not current.get("challenge")
                         or current["mode"] != "auto"
                         or [current[k] for k in ("heat", "cool", "seconds")]
                         != obj.get("expected")
@@ -205,7 +231,8 @@ def create(path, password, channels, workers=False):
                         d, {"challenge": current["challenge"], "heat": h, "cool": c}
                     )
                     if (
-                        updated["mode"] != "hold"
+                        updated.get("board") != access["board"]
+                        or updated["mode"] != "hold"
                         or updated["heat"] != h
                         or updated["cool"] != c
                     ):

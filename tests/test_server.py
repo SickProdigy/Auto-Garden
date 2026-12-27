@@ -17,6 +17,7 @@ HEAD = {"X-Garden": "1"}
 def status():
     return {
         "v": 1,
+        "board": "abcdef12",
         "mode": "auto",
         "heat": 69,
         "cool": 75,
@@ -95,6 +96,8 @@ class Test(unittest.TestCase):
         settings = {"heat": 70, "cool": 77, "expected": [69, 75, 3600]}
         self.assertEqual(self.post("1/hold", settings).status_code, 409)
         self.store.record(1, status())
+        self.assertEqual(self.post("1/hold", settings).status_code, 409)
+        self.post("1/access", {"allow": True})
         with patch(
             "server.device.exchange",
             side_effect=[
@@ -158,3 +161,25 @@ class Test(unittest.TestCase):
                     "alarm",
                 )
             self.assertEqual(op.return_value.open.call_count, 2)
+
+    def test_plan_and_revocation(self):
+        self.store.record(1, status())
+        self.post("1/access", {"allow": True})
+        self.assertTrue(self.get()["devices"][0]["can_hold"])
+        self.post("1/access", {"allow": False})
+        self.assertFalse(self.get()["devices"][0]["can_hold"])
+        draft = {
+            "pins": {"inside": 10, "heat": 16, "cool": 16},
+            "schedules": [
+                {"name": "Day", "time": "06:00", "heater_target": 70, "ac_target": 75}
+            ],
+        }
+        self.assertEqual(self.post("1/draft", draft).status_code, 409)
+        draft["pins"]["cool"] = 15
+        self.assertEqual(self.post("1/draft", draft).status_code, 200)
+        self.assertEqual(self.get()["devices"][0]["draft"]["pins"]["heat"], 16)
+        self.post("register", dict(self.reg, host="192.168.1.15"))
+        self.store.record(2, status())
+        self.assertIsNone(self.get()["devices"][1]["status"].get("board"))
+        self.store.record(1, dict(status(), board="12345678"))
+        self.assertEqual(self.get()["devices"][0]["failures"], 1)

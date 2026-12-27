@@ -15,6 +15,9 @@ class Store:
               id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, area TEXT, host TEXT UNIQUE,
               secret TEXT, minimum REAL, maximum REAL, created INTEGER,
               contact INTEGER, status TEXT, failures INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS enrollment(
+              device INTEGER PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
+              board TEXT UNIQUE, control INTEGER DEFAULT 0, draft TEXT);
             CREATE TABLE IF NOT EXISTS history(
               device INTEGER REFERENCES devices ON DELETE CASCADE, sensor TEXT,
               at INTEGER, value REAL, PRIMARY KEY(device,sensor,at));
@@ -48,6 +51,21 @@ class Store:
             d = db.execute("SELECT * FROM devices WHERE id=?", (ident,)).fetchone()
             if not d:
                 return
+            if status is not None:
+                board = status.get("board")
+                current = db.execute(
+                    "SELECT board FROM enrollment WHERE device=?", (ident,)
+                ).fetchone()
+                if current and current[0] and current[0] != board:
+                    status = None
+                elif board:
+                    try:
+                        db.execute(
+                            "INSERT INTO enrollment(device,board) VALUES (?,?) ON CONFLICT(device) DO UPDATE SET board=excluded.board",
+                            (ident, board),
+                        )
+                    except sqlite3.IntegrityError:
+                        status = None
             old = {
                 r[0]
                 for r in db.execute(
@@ -63,6 +81,8 @@ class Store:
                 reasons = old | {"Controller offline"}
             else:
                 reasons = set()
+                if status.get("alarm"):
+                    reasons.add("Local protection " + status["alarm"])
                 prev = json.loads(d["status"] or "{}").get("sensors", {})
                 db.execute(
                     "UPDATE devices SET contact=?,status=?,failures=0 WHERE id=?",

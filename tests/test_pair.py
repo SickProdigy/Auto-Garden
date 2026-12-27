@@ -65,7 +65,7 @@ class Pair(unittest.TestCase):
             "garden_min_f": 60,
             "garden_max_f": 85,
         }
-        sensors = {"inside": Box(cached_f=72, sample_ms=8000)}
+        sensors = {"inside": Box(board_id="abcdef12", cached_f=72, sample_ms=8000)}
         heat = Box(heater=Box(is_on=False), target_temp=68, temp_swing=1)
         ac = Box(ac=Box(is_on=False), target_temp=74, temp_swing=1)
         schedule = scheduler.ScheduleMonitor(ac, heat, cfg)
@@ -94,6 +94,7 @@ class Pair(unittest.TestCase):
             return_value="127.0.0.1:" + str(web.socket.getsockname()[1]),
         ):
             app.poll_once()
+            client.post("/api/1/access", json={"allow": True}, auth=AUTH, headers=HEAD)
             response = client.get("/api/state", auth=AUTH).get_json()
             self.assertTrue(response["devices"][0]["can_hold"])
             self.assertNotIn(SECRET, str(response))

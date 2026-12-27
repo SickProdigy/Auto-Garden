@@ -25,6 +25,8 @@ const esc = (v) =>
     .replaceAll('"', "&quot;");
 const temp = (v) =>
   (celsius ? (v - 32) / 1.8 : v).toFixed(1) + (celsius ? " °C" : " °F");
+const reading = (name, v) =>
+  name.startsWith("humidity_") ? v.toFixed(1) + "% RH" : temp(v);
 const ago = (n) =>
   n < 60
     ? n + "s ago"
@@ -82,7 +84,8 @@ function controller(b) {
  }
  ${outputs(b)}${b.alerts.map((a) => pill(a, true)).join(" ")}
  <p>Inside alerts · ${b.minimum == null ? "No low limit" : temp(b.minimum)} / ${b.maximum == null ? "No high limit" : temp(b.maximum)}</p>
- <div class="actions">${btn("Edit", "edit", b.id)}${btn("Alert limits", "limits", b.id)}${b.can_hold && !offline(b) && !b.failures ? btn("Timed hold", "hold", b.id) : ""}${btn("Remove", "remove", b.id)}</div></article>`;
+ <small>${b.board ? "Board " + esc(b.board) : "Waiting for signed identity"} · ${b.control ? "Timed holds allowed" : "Read only"}</small>
+ <div class="actions">${btn("Plan", "draft", b.id)}${b.board ? btn(b.control ? "Revoke holds" : "Allow holds", "access", b.id) : ""}${btn("Edit", "edit", b.id)}${btn("Alert limits", "limits", b.id)}${b.can_hold && !offline(b) && !b.failures ? btn("Timed hold", "hold", b.id) : ""}${btn("Remove", "remove", b.id)}</div></article>`;
 }
 function draw() {
   const group = data.devices.filter((b) => b.area === area.value);
@@ -130,7 +133,7 @@ function draw() {
     .map(({ b, name, r }, i) => {
       const elapsed = r ? data.now - b.contact + r[1] : null;
       const stale = offline(b) || !r || elapsed > 120;
-      return `<button class="reading" data-sample="${i}"><span class="row">${esc(name)}${pill(stale ? "Stale" : "Fresh", stale)}</span><b class="value">${r ? temp(r[0]) : "—"}</b><small>${title(b)} · ${r ? ago(elapsed) : "No reading"}</small></button>`;
+      return `<button class="reading" data-sample="${i}"><span class="row">${esc(name)}${pill(stale ? "Stale" : "Fresh", stale)}</span><b class="value">${r ? reading(name, r[0]) : "—"}</b><small>${title(b)} · ${r ? ago(elapsed) : "No reading"}</small></button>`;
     })
     .join("");
   const history = chosen
@@ -197,10 +200,12 @@ async function plot({ b, name }, el) {
     .join(" ");
   el.innerHTML = `<svg class="chart" viewBox="0 0 600 100" preserveAspectRatio="none" aria-label="Reading history"><path d="${path}" fill="none" stroke="#25825c" stroke-width="2" vector-effect="non-scaling-stroke"/>${coords.map(([x, y], i) => (!i || points[i][0] - points[i - 1][0] > 120 ? `<circle cx="${x}" cy="${y}" r="3" fill="#25825c"/>` : "")).join("")}</svg>
  <small class="row"><span>${datetime(start)}</span><span>${datetime(data.now)}</span></small>
- <p>Low ${temp(low)} · High ${temp(high)} · ${points.length} samples</p><button>Download CSV</button>`;
+ <p>Low ${reading(name, low)} · High ${reading(name, high)} · ${points.length} samples</p><button>Download CSV</button>`;
   el.querySelector("button").onclick = () => {
     const rows = [
-      "utc,temperature_f",
+      name.startsWith("humidity_")
+        ? "utc,humidity_percent"
+        : "utc,temperature_f",
       ...points.map(([t, v]) => new Date(t * 1000).toISOString() + "," + v),
     ];
     const a = document.createElement("a");
@@ -218,50 +223,56 @@ view.addEventListener("click", (e) => {
   const b = data.devices.find((d) => d.id === +id);
   const field = (name, label, v = "", attrs = "required") =>
     `<label>${label}<input name="${name}" value="${esc(v ?? "")}" ${attrs}></label>`;
+  if (action === "draft") return editPlan(b, field);
   const numeric = 'type="number" step="any"';
   const [label, inputs] =
-    action === "register" || action === "edit"
+    action === "access"
       ? [
-          b ? "Save controller" : "Add controller",
-          field("name", "Controller name", b?.name) +
-            field("area", "Growing area", area.value) +
-            field("host", "Private IPv4 address", b?.host) +
-            field(
-              "secret",
-              b ? "New key (blank keeps current key)" : "Pairing key",
-              "",
-              (b ? "" : "required ") +
-                'type="password" pattern="[a-fA-F0-9]{64}" autocomplete="off"',
-            ),
+          b.control ? "Revoke holds" : "Allow timed holds",
+          "The controller must also permit changes locally. Leave disabled until bench testing is complete.",
         ]
-      : action === "limits"
+      : action === "register" || action === "edit"
         ? [
-            "Save limits",
-            field("minimum", "Low temperature (°F)", b.minimum, numeric) +
-              field("maximum", "High temperature (°F)", b.maximum, numeric) +
-              "Leave blank to disable a limit.",
+            b ? "Save controller" : "Add controller",
+            field("name", "Controller name", b?.name) +
+              field("area", "Growing area", area.value) +
+              field("host", "Private IPv4 address", b?.host) +
+              field(
+                "secret",
+                b ? "New key (blank keeps current key)" : "Pairing key",
+                "",
+                (b ? "" : "required ") +
+                  'type="password" pattern="[a-fA-F0-9]{64}" autocomplete="off"',
+              ),
           ]
-        : action === "hold"
+        : action === "limits"
           ? [
-              "Start hold",
-              `<p>Hold for ${b.status.seconds / 60} minutes, then resume the local schedule.</p>` +
-                field(
-                  "heat",
-                  "Heating (°F)",
-                  b.status.heat,
-                  numeric + " required",
-                ) +
-                field(
-                  "cool",
-                  "Cooling (°F)",
-                  b.status.cool,
-                  numeric + " required",
-                ),
+              "Save limits",
+              field("minimum", "Low temperature (°F)", b.minimum, numeric) +
+                field("maximum", "High temperature (°F)", b.maximum, numeric) +
+                "Leave blank to disable a limit.",
             ]
-          : [
-              "Remove controller",
-              "This deletes this controller’s stored key, readings and alarm history. The Pico will keep operating.",
-            ];
+          : action === "hold"
+            ? [
+                "Start hold",
+                `<p>Hold for ${b.status.seconds / 60} minutes, then resume the local schedule.</p>` +
+                  field(
+                    "heat",
+                    "Heating (°F)",
+                    b.status.heat,
+                    numeric + " required",
+                  ) +
+                  field(
+                    "cool",
+                    "Cooling (°F)",
+                    b.status.cool,
+                    numeric + " required",
+                  ),
+              ]
+            : [
+                "Remove controller",
+                "This deletes this controller’s stored key, readings and alarm history. The Pico will keep operating.",
+              ];
   $("#detail").innerHTML =
     `<h2>${b ? title(b) : "Pair a Pico"}</h2><form id="edit">${inputs}<p role="alert"></p><button>${label}</button></form>`;
   modal.showModal();
@@ -271,6 +282,7 @@ view.addEventListener("click", (e) => {
       obj = Object.fromEntries(new FormData(form));
     for (const key of ["minimum", "maximum", "heat", "cool"])
       if (key in obj) obj[key] = obj[key] === "" ? null : Number(obj[key]);
+    if (action === "access") obj.allow = !b.control;
     if (action === "hold")
       obj.expected = [b.status.heat, b.status.cool, b.status.seconds];
     form.querySelector("button").disabled = true;
@@ -316,3 +328,74 @@ refresh();
 setInterval(() => {
   if (!modal.open && !document.hidden) refresh();
 }, 15000);
+
+function editPlan(board, field) {
+  const draft = board.draft || { pins: board.status.pins || {}, schedules: [] };
+  const roles = [
+    "inside",
+    "outside",
+    "heat",
+    "cool",
+    "humidity_inside",
+    "humidity_outside",
+    "fan",
+    "humidifier",
+    "dehumidifier",
+  ];
+  const rows = Array.from({ length: 4 }, (_, i) => {
+    const r = draft.schedules[i] || {};
+    return (
+      "<fieldset><legend>Period " +
+      (i + 1) +
+      "</legend>" +
+      field("time" + i, "Starts", r.time, 'type="time"') +
+      field("name" + i, "Name", r.name, 'maxlength="32"') +
+      field(
+        "heat" + i,
+        "Heat °F",
+        r.heater_target,
+        'type="number" step="any"',
+      ) +
+      field("cool" + i, "Cool °F", r.ac_target, 'type="number" step="any"') +
+      "</fieldset>"
+    );
+  });
+  $("#detail").innerHTML =
+    `<h2>${title(board)} · Plan</h2><p>Draft only. Pins start with reported assignments. Enter a default schedule below. Leave unused roles and periods blank.</p><p>One device per pin · GP0–22 or GP26–28 · four periods maximum. ${board.contact ? "Last sampled low " + Math.round(board.status.low / 1024) + " KiB." : ""} Verify available memory on the board.</p>
+ <form id="plan">${roles.map((role) => field(role, role.replaceAll("_", " "), draft.pins[role], 'type="number"')).join("")}${rows.join("")}<p role="alert"></p><button>Save draft</button></form>
+ ${board.draft ? '<button id="download">Export saved JSON</button>' : ""}`;
+  modal.showModal();
+  if (board.draft)
+    $("#download").onclick = () => {
+      const a = document.createElement("a");
+      a.download = "plan-" + board.id + ".json";
+      a.href =
+        "data:application/json;charset=utf-8," +
+        encodeURIComponent(JSON.stringify(board.draft, null, 2));
+      a.click();
+    };
+  $("#plan").onsubmit = async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const values = Object.fromEntries(new FormData(form));
+    const pins = Object.fromEntries(
+      roles.map((k) => [k, values[k] === "" ? null : Number(values[k])]),
+    );
+    const schedules = [];
+    for (let i = 0; i < 4; i++)
+      if (values["time" + i])
+        schedules.push({
+          time: values["time" + i],
+          name: values["name" + i],
+          heater_target: Number(values["heat" + i]),
+          ac_target: Number(values["cool" + i]),
+        });
+    try {
+      await api(board.id + "/draft", { pins, schedules });
+      modal.close();
+      await refresh();
+    } catch (err) {
+      form.querySelector("[role=alert]").textContent = err.message;
+    }
+  };
+}

@@ -298,3 +298,11 @@ dialog,
     font-size: 14px;
   }
 }
+#plan {
+  float: none;
+}
+fieldset {
+  border: 1px solid #d6dfd6;
+  border-radius: 12px;
+  margin: 12px 0;
+}

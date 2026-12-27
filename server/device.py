@@ -6,6 +6,7 @@ import http.client
 import ipaddress
 import json
 import math
+import re
 import secrets
 
 TRANSPORT_ERRORS = (
@@ -40,6 +41,13 @@ def validate(s):
         or s.get("mode") not in ("auto", "hold")
     ):
         raise ValueError("Incompatible controller")
+    board = s.get("board")
+    if board is not None and (
+        not isinstance(board, str) or not re.fullmatch("[0-9a-f]{8,64}", board)
+    ):
+        raise ValueError("Invalid board identifier")
+    if s.get("alarm", "") not in ("", "Freeze", "High"):
+        raise ValueError("Invalid alarm")
     for field in ("heat", "cool", "seconds", "free", "low"):
         if not number(s.get(field)):
             raise ValueError("Invalid field")
