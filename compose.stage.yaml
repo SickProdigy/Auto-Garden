@@ -1,0 +1,25 @@
+services:
+  dashboard:
+    restart: "no"
+    volumes: !override
+      - history:/data
+      - stage_config:/run:ro
+  stage-config:
+    profiles: ["setup"]
+    image: auto-garden-stage-dashboard
+    user: "0"
+    network_mode: none
+    volumes:
+      - stage_config:/run
+    entrypoint: ["python", "-c"]
+    command:
+      - |
+        import json, os, sys
+        cfg = json.load(sys.stdin)
+        assert len(cfg["password"]) >= 16 and not cfg.get("channels")
+        with open("/run/garden.json","x") as f:
+            json.dump(cfg,f)
+        os.chown("/run/garden.json",10001,10001)
+        os.chmod("/run/garden.json",0o400)
+volumes:
+  stage_config:
