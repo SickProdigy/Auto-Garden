@@ -93,6 +93,21 @@ class Store:
                     reasons.add("Local protection " + status["alarm"])
                 if status.get("filter_due") is True:
                     reasons.add("Filter service due")
+                for name, active in status["outputs"].items():
+                    db.execute(
+                        "INSERT OR IGNORE INTO history VALUES (?,?,?,?)",
+                        (ident, "output/" + name, now, int(active)),
+                    )
+                    if status.get("equipment", {}).get(name, {}).get("fault"):
+                        reasons.add(name + " control fault")
+                if "soil" in status:
+                    if status["soil"][1] is None:
+                        reasons.add("Soil input fault")
+                    else:
+                        db.execute(
+                            "INSERT OR IGNORE INTO history VALUES (?,?,?,?)",
+                            (ident, "soil", now, status["soil"][1]),
+                        )
                 prev = json.loads(d["status"] or "{}").get("sensors", {})
                 db.execute(
                     "UPDATE devices SET contact=?,status=?,failures=0 WHERE id=?",

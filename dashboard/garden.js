@@ -26,6 +26,8 @@ const esc = (v) =>
 const temp = (v) =>
   (celsius ? (v - 32) / 1.8 : v).toFixed(1) + (celsius ? " °C" : " °F");
 const reading = (name, v) =>
+  name.startsWith("output/") ? (v ? "Requested on" : "Requested off") :
+  name === "soil" ? v.toFixed(1)+"% moisture" :
   name.startsWith("humidity_") ? v.toFixed(1) + "% RH" : temp(v);
 const ago = (n) =>
   n < 60
@@ -64,11 +66,17 @@ async function api(path, obj) {
   }
   return response.json();
 }
+function commandNote(b,name) {
+  if (offline(b) || b.failures) return "";
+  const item = b.status.equipment?.[name];
+  if (!item) return "";
+  return " · "+esc(item.reason)+(item.remaining ? " · "+Math.max(0,item.remaining-(data.now-b.contact))+"s left" : "");
+}
 function outputs(b) {
   return Object.entries(b.status.outputs || {})
     .map(
       ([name, on]) =>
-        `<div class="line row"><div>${esc(name)}<small>${title(b)}</small></div>${offline(b) || b.failures ? pill("Unknown", true) : pill(on ? "On" : "Off")}</div>`,
+        `<div class="line row"><div>${esc(name)}<small>${title(b)}${commandNote(b,name)}</small></div>${offline(b) || b.failures ? pill("Unknown", true) : pill(on ? "Requested on" : "Requested off")}</div>`,
     )
     .join("");
 }
@@ -80,7 +88,7 @@ function controller(b) {
  ${
    b.contact
      ? `<p>${s.mode === "hold" ? "Hold" : "Automatic"} · Heat ${temp(s.heat)} · Cool ${temp(s.cool)}</p>
- <small>Firmware ${esc(s.firmware || "unknown")} · API v${esc(s.v)} ${b.failures ? "at last contact" : "compatible"}</small>
+ <small>Clock ${esc(s.clock_source || "unknown")} · Firmware ${esc(s.firmware || "unknown")} · API v${esc(s.v)} ${b.failures ? "at last contact" : "compatible"}</small>
  ${s.runtime_seconds ? "<small>Commanded hours · " + s.runtime_seconds.map((v, i) => ["Heat", "Cool", "Fan / demand"][i] + " " + (v / 3600).toFixed(1)).join(" · ") + "</small>" : ""}
  <small>Free heap ${(s.free / 1024).toFixed(1)} KiB · API low ${(s.low / 1024).toFixed(1)} KiB</small>`
      : ""
@@ -141,7 +149,11 @@ function draw() {
     return;
   }
   const list = group.flatMap((b) =>
-    Object.entries(b.status.sensors || {}).map(([name, r]) => ({
+    Object.entries({
+      ...b.status.sensors,
+      ...(b.status.soil ? {soil:b.status.soil[1]==null ? null : [b.status.soil[1],0]} : {}),
+      ...Object.fromEntries(Object.entries(b.status.outputs || {}).map(([name,on])=>["output/"+name,[Number(on),0]]))
+    }).map(([name, r]) => ({
       b,
       name,
       r,
@@ -152,13 +164,14 @@ function draw() {
   selected = chosen?.id || "";
   const cards = list
     .map(({ b, name, r }, i) => {
+      if(name.startsWith("output/"))return "";
       const elapsed = r ? data.now - b.contact + r[1] : null;
       const stale = offline(b) || !r || elapsed > data.stale;
       return `<button class="reading" data-sample="${i}"><span class="row">${esc(name)}${pill(stale ? "Stale" : "Fresh", stale)}</span><b class="value">${r ? reading(name, r[0]) : "—"}</b><small>${title(b)} · ${r ? ago(elapsed) : "No reading"}</small></button>`;
     })
     .join("");
   const history = chosen
-    ? `<article><div class="row"><h2>Sensor history</h2><select id="range" aria-label="History range">${[1, 6, 24, 168].map((h) => `<option value="${h}" ${h === hours ? "selected" : ""}>${h === 168 ? "7 days" : h + " hours"}</option>`).join("")}</select></div>
+    ? `<article><div class="row"><h2>Reading and command history</h2><select id="range" aria-label="History range">${[1, 6, 24, 168].map((h) => `<option value="${h}" ${h === hours ? "selected" : ""}>${h === 168 ? "7 days" : h + " hours"}</option>`).join("")}</select></div>
  <select id="sensor" aria-label="History sensor">${list.map(({ b, name, id }, i) => `<option value="${i}" ${id === selected ? "selected" : ""}>${title(b)} · ${esc(name)}</option>`).join("")}</select><div id="plot">Loading…</div></article>`
     : '<article>Waiting for sensor data. <a href="#controllers">Check controllers →</a></article>';
   view.innerHTML =
@@ -217,7 +230,8 @@ async function plot({ b, name }, el) {
   const path = coords
     .map(
       (p, i) =>
-        (!i || points[i][0] - points[i - 1][0] > data.stale ? "M" : "L") + p,
+        !i || points[i][0] - points[i - 1][0] > data.stale ? "M"+p :
+          name.startsWith("output/") ? "H"+p[0]+"V"+p[1] : "L"+p,
     )
     .join(" ");
   el.innerHTML = `<svg class="chart" viewBox="0 0 600 100" preserveAspectRatio="none" aria-label="Reading history"><path d="${path}" fill="none" stroke="#25825c" stroke-width="2" vector-effect="non-scaling-stroke"/>${coords.map(([x, y], i) => (!i || points[i][0] - points[i - 1][0] > data.stale ? `<circle cx="${x}" cy="${y}" r="3" fill="#25825c"/>` : "")).join("")}</svg>
@@ -225,6 +239,8 @@ async function plot({ b, name }, el) {
  <p>Low ${reading(name, low)} · High ${reading(name, high)} · ${points.length} samples</p><button>Download CSV</button>`;
   el.querySelector("button").onclick = () => {
     const rows = [
+      name.startsWith("output/") ? "utc,command_on" :
+      name==="soil" ? "utc,soil_percent" :
       name.startsWith("humidity_")
         ? "utc,humidity_percent"
         : "utc,temperature_f",

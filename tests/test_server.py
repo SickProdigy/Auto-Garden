@@ -306,3 +306,35 @@ class Test(unittest.TestCase):
         self.assertIsNone(d["incompatible"])
         self.assertEqual(d["board"], "abcdef12")
         self.assertEqual(len(self.get("history/1?hours=1&sensor=inside")), 1)
+
+
+class Telemetry(unittest.TestCase):
+    def test_equipment_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = tmp + "/test.db"
+            client = create(path, AUTH[1], {}).test_client()
+            client.post(
+                "/api/register",
+                json=dict(
+                    name="Garden", area="House", host="192.168.1.2", secret=SECRET
+                ),
+                auth=AUTH,
+                headers=HEAD,
+            )
+            sample = status()
+            sample["outputs"]["light_a"] = False
+            sample["equipment"] = {
+                "light_a": dict(
+                    command=False, fault=True, reason="Clock unavailable", remaining=0
+                )
+            }
+            sample["soil"] = [21000, 50]
+            Store(path, {}).record(1, device.validate(sample))
+            for name, value in [("output/light_a", 0), ("soil", 50)]:
+                rows = client.get(
+                    "/api/history/1?sensor=" + name + "&hours=1", auth=AUTH
+                ).get_json()
+                self.assertEqual(rows[0][1], value)
+            sample["equipment"]["light_a"]["command"] = True
+            with self.assertRaises(ValueError):
+                device.validate(sample)

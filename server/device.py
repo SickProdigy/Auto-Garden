@@ -80,6 +80,33 @@ def validate(s):
             isinstance(r, list) and len(r) == 3 and all(map(number, r)) and r[1] >= 0
         ):
             raise ValueError("Invalid sample")
+    if "soil" in s:
+        soil = s["soil"]
+        if (
+            not isinstance(soil, list)
+            or len(soil) != 2
+            or any(
+                v is not None and (not number(v) or not 0 <= v <= limit)
+                for v, limit in zip(soil, (65535, 100))
+            )
+        ):
+            raise ValueError("Invalid soil sample")
+    equipment = s.get("equipment", {})
+    if not isinstance(equipment, dict):
+        raise ValueError("Invalid equipment status")
+    for name, info in equipment.items():
+        if (
+            name not in s["outputs"]
+            or not isinstance(info, dict)
+            or info.get("command") is not s["outputs"][name]
+            or type(info.get("fault")) != bool
+            or not isinstance(info.get("reason"), str)
+            or type(info.get("remaining")) != int
+            or not 0 <= info["remaining"] <= 86400
+        ):
+            raise ValueError("Invalid equipment command")
+    if any(k.startswith("output/") or k == "soil" for k in s["sensors"]):
+        raise ValueError("Reserved sensor name")
     return s
 
 
