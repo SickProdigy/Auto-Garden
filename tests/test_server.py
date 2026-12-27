@@ -52,6 +52,15 @@ class Test(unittest.TestCase):
     def get(self, path="state"):
         return self.client.get("/api/" + path, auth=AUTH).get_json()
 
+    def test_between_poll_alarm(self):
+        self.store.record(1, status())
+        for _ in range(2):
+            self.store.record(1, dict(status(), last_alarm=[5000, "Freeze"]))
+        state = self.get()
+        self.assertEqual(len(state["events"]), 1)
+        self.assertIn("Cleared between polls", state["events"][0]["message"])
+        self.assertFalse(state["devices"][0]["alerts"])
+
     def test_area_lifecycle(self):
         self.assertEqual(self.post("area", {"area": "Annex"}).status_code, 200)
         for n, area in [(3, "Room"), (4, "Annex")]:

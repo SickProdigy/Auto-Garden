@@ -100,3 +100,5 @@ Open a controller’s Plan editor to map GPIOs, available channels and active le
 Lighting windows use weekdays 0–6 (Monday through Sunday) followed by local start and end times, one window per line. For example, `01234 22:00 06:00` starts Monday through Friday and continues overnight. Each ventilation rule uses one threshold, a band and two minimum intervals. Exported JSON is a draft for review. Keep calibration, credentials and device-specific safety settings on the Pico. Never replace a private configuration with a draft.
 
 History includes sampled output commands. A transition can occur between polls. The charts show the controller's request without confirming actual load operation. Offline samples are never inferred. A controller continues its saved local rules without waiting for a server action.
+
+Use **Add area** to plan a space before pairing devices. Areas remain after the last controller moves or is removed. Only empty areas can be removed. For a short local alarm that cleared between polls, the server records a single event when the latest incident changes. This feature retains only the most recent incident from the current boot.

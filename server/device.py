@@ -80,6 +80,22 @@ def validate(s):
             isinstance(r, list) and len(r) == 3 and all(map(number, r)) and r[1] >= 0
         ):
             raise ValueError("Invalid sample")
+    event = s.get("last_alarm")
+    if event is not None and (
+        not isinstance(event, list)
+        or len(event) != 2
+        or type(event[0]) != int
+        or event[1]
+        not in (
+            "High",
+            "Freeze",
+            "Indoor reading stale",
+            "Indoor sensor fault",
+            "Watchdog lockout",
+            "Controller stopped",
+        )
+    ):
+        raise ValueError("Invalid protection event")
     if "channels" in s:
         channels = s["channels"]
         capacity = s.get("channel_count")

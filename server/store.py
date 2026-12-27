@@ -114,7 +114,22 @@ class Store:
                             "INSERT OR IGNORE INTO history VALUES (?,?,?,?)",
                             (ident, "soil", now, status["soil"][1]),
                         )
-                prev = json.loads(d["status"] or "{}").get("sensors", {})
+                previous = json.loads(d["status"] or "{}")
+                event = status.get("last_alarm")
+                if (
+                    event
+                    and previous
+                    and event != previous.get("last_alarm")
+                    and event[1] not in (status.get("fault"), status.get("alarm"))
+                ):
+                    self.event(
+                        db,
+                        ident,
+                        now,
+                        f"{d['area']} / {d['name']} — Cleared between polls · {event[1]}",
+                        True,
+                    )
+                prev = previous.get("sensors", {})
                 db.execute(
                     "UPDATE devices SET contact=?,status=?,failures=0 WHERE id=?",
                     (now, json.dumps(status), ident),
