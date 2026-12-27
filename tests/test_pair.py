@@ -72,8 +72,11 @@ class Pair(unittest.TestCase):
         app = create("db", AUTH[1], {})
         client = app.test_client()
 
+        # Burst checks transport interoperability, not MicroPython heap or timing.
+        reads = int(os.environ.get("GARDEN_TEST_READS", "2"))
+
         def pump():
-            for _ in range(3):
+            for _ in range(3 + reads):
                 web.check_requests(sensors, ac, heat, schedule, cfg)
 
         reg = {
@@ -93,6 +96,11 @@ class Pair(unittest.TestCase):
             "address",
             return_value="127.0.0.1:" + str(web.socket.getsockname()[1]),
         ):
+            for _ in range(reads):
+                metrics = {}
+                state = device.exchange(reg, metrics=metrics)
+                self.assertEqual(state["sensors"]["inside"][0], 72)
+                self.assertLessEqual(metrics["payload_bytes"], 4096)
             app.poll_once()
             client.post("/api/1/access", json={"allow": True}, auth=AUTH, headers=HEAD)
             response = client.get("/api/state", auth=AUTH).get_json()

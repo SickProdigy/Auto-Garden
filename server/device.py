@@ -63,7 +63,7 @@ def validate(s):
     return s
 
 
-def exchange(device, command=None):
+def exchange(device, command=None, metrics=None):
     key = bytes.fromhex(device["secret"])
     nonce = secrets.token_hex(16)
     method, path, body = (
@@ -99,6 +99,8 @@ def exchange(device, command=None):
             )
         ):
             raise ValueError("Device rejected request or signature mismatch")
+        if metrics is not None:
+            metrics["payload_bytes"] = len(data)
         return validate(json.loads(data))
     finally:
         conn.close()

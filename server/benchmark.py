@@ -29,6 +29,12 @@ def main():
             "free_bytes",
             "sampled_low_bytes",
             "inside_age_s",
+            "payload_bytes",
+            "boot_free",
+            "boot_allocated",
+            "request_low",
+            "max_control_gap_ms",
+            "idle_after_gc",
             "error",
         ]
     )
@@ -36,12 +42,27 @@ def main():
     for index in range(args.count):
         start = time.monotonic()
         try:
-            state = exchange({"host": args.host, "secret": secret})
+            metrics = {}
+            state = exchange({"host": args.host, "secret": secret}, metrics=metrics)
+            extra = state.get("bench", [""] * 5)
+            if (
+                not isinstance(extra, list)
+                or len(extra) != 5
+                or any(type(v) != int and v != "" for v in extra)
+            ):
+                raise ValueError("Invalid diagnostics")
             age = state["sensors"].get("inside")
-            fields = [state["free"], state["low"], age[1] if age else "", ""]
+            fields = [
+                state["free"],
+                state["low"],
+                age[1] if age else "",
+                metrics["payload_bytes"],
+                *extra,
+                "",
+            ]
         except TRANSPORT_ERRORS as exc:
             errors += 1
-            fields = ["", "", "", type(exc).__name__]
+            fields = [""] * 9 + [type(exc).__name__]
         elapsed = time.monotonic() - start
         out.writerow([int(time.time()), index + 1, round(elapsed * 1000), *fields])
         sys.stdout.flush()

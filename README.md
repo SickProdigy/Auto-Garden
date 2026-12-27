@@ -1,6 +1,6 @@
 # Auto-Garden
 
-Auto-Garden is a self-hosted dashboard and monitoring server for Raspberry Pi Pico W thermostats. It collects temperature readings, graphs their history and sends alerts. You can manage one controller or group several by growing area.
+Auto-Garden is a self-hosted dashboard and monitoring server for Raspberry Pi Pico W thermostats. It collects temperature and optional humidity readings, graphs their history and sends alerts. You can manage one controller or group several by growing area.
 
 **[Set up the server](DASHBOARD.md)** · [Get the thermostat firmware](/sickprodigy/Raspberry-Pi-Pico-Thermostat)
 
@@ -18,9 +18,9 @@ Auto-Garden runs locally with Docker Compose. Monitoring works without a cloud a
 ## Using the dashboard
 
 - **Overview** shows temperatures, reading age and heating and cooling status for the selected area. A controller can be online while a sensor reading is stale.
-- **Controllers** lets you pair a Pico, change its address or key, set high and low indoor temperature alerts and request a timed hold when the device allows it.
+- **Controllers** lets you pair a Pico, prepare hardware and schedule drafts, set sensor rules and manage timed hold permissions. See [controller planning](DASHBOARD.md#controller-permissions-and-planning) and [optional discovery](DASHBOARD.md#optional-lan-discovery).
 - **History** charts the last hour, six hours, day or week. The server retains readings for 90 days and leaves gaps where samples are missing.
-- **Alarms** records temperature alerts, stale readings, outages and recoveries. Optional delivery channels include Discord, email and an HTTPS SMS gateway.
+- **Alarms** records temperature alerts, stale readings, outages and recoveries. [Sensor rules](DASHBOARD.md#rules) support previews, hysteresis and cooldowns. Optional delivery channels include Discord, email and an HTTPS SMS gateway.
 
 The server can only record events it observes. During an outage, the Pico continues running its local controls, but server history and notifications pause.
 
