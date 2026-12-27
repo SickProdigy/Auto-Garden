@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Auto-Garden · Local dashboard</title>
+  <link rel="stylesheet" href="garden.css" />
+  <header>
+    <div class="bar">
+      <strong
+        ><svg viewBox="0 0 32 32" width="34" aria-hidden="true">
+          <path
+            fill="#c6ed83"
+            d="M15 24Q-1 22 2 9Q16 9 15 24M17 19Q13 3 30 2Q32 16 17 19"
+          />
+          <path
+            stroke="#c6ed83"
+            fill="none"
+            stroke-width="2"
+            d="M16 31Q14 19 22 12"
+          /></svg
+        >Auto-Garden</strong
+      >
+      <nav>
+        <a href="#overview">Overview</a><a href="#controllers">Controllers</a
+        ><a href="#history">History</a><a href="#alarms">Alarms</a>
+      </nav>
+      <button id="units">°F</button>
+    </div>
+  </header>
+  <main>
+    <div class="row">
+      <span id="connection" class="kicker" role="status">Connecting…</span
+      ><select id="area" aria-label="Growing area"></select>
+    </div>
+    <div id="view"></div>
+  </main>
+  <dialog>
+    <form method="dialog"><button aria-label="Close">Close</button></form>
+    <div id="detail"></div>
+  </dialog>
+  <script src="garden.js"></script>
+</html>

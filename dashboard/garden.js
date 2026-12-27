@@ -1,0 +1,317 @@
+const artwork = `<svg viewBox="0 0 410 180" aria-hidden="true">
+<circle cx="305" cy="83" r="68" fill="#ccec8b"/>
+<g fill="#28705a" stroke="#a7d9a0" stroke-width="2" stroke-linejoin="round">
+<path d="M75 157V82L149 24H270L344 82V157Z"/>
+<path fill="#164939" d="M75 82L149 24L223 82V157H75Z"/>
+<path fill="none" d="M75 82H344M149 24V157M112 53H186M223 120H344M263 157V82L189 24M304 157V82L230 24"/>
+</g><g fill="#80b877"><path d="M54 158Q9 141 15 99Q58 113 54 158Q39 88 72 65Q95 119 54 158Q80 113 115 121Q109 154 54 158"/>
+<path d="M330 158Q282 151 279 114Q318 111 330 158Q320 107 355 88Q370 119 330 158Q369 118 397 127Q380 157 330 158"/></g>
+<path stroke="#ccec8b" stroke-width="2" d="M8 158H401"/></svg>`;
+
+const $ = (s) => document.querySelector(s);
+const view = $("#view"),
+  area = $("#area"),
+  modal = $("dialog");
+let data = { devices: [], events: [], channels: [] },
+  selected = "",
+  hours = 24,
+  celsius = localStorage.units === "C",
+  sequence = 0;
+const esc = (v) =>
+  String(v)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+const temp = (v) =>
+  (celsius ? (v - 32) / 1.8 : v).toFixed(1) + (celsius ? " °C" : " °F");
+const ago = (n) =>
+  n < 60
+    ? n + "s ago"
+    : n < 3600
+      ? Math.floor(n / 60) + "m ago"
+      : Math.floor(n / 3600) + "h ago";
+const offline = (b) => !b.contact || data.now - b.contact >= 90;
+const pill = (label, warn = false) =>
+  `<span class="pill ${warn ? "warn" : ""}">${esc(label)}</span>`;
+const btn = (label, action, id = "") =>
+  `<button data-action="${action}" data-id="${id}">${label}</button>`;
+const title = (b) => esc(b.name);
+const datetime = (t) => new Date(t * 1000).toLocaleString();
+const buttonAdd = btn("＋ Add controller", "register");
+async function api(path, obj) {
+  const response = await fetch("/api/" + path, {
+    signal: AbortSignal.timeout(15000),
+    ...(obj
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Garden": "1" },
+          body: JSON.stringify(obj),
+        }
+      : {}),
+  });
+  if (!response.ok) {
+    const msg = await response.text();
+    throw Error(
+      response.status === 409 && !msg.startsWith("<")
+        ? msg
+        : "Request failed (" +
+            response.status +
+            "). Check the details and refresh.",
+    );
+  }
+  return response.json();
+}
+function outputs(b) {
+  return Object.entries(b.status.outputs || {})
+    .map(
+      ([name, on]) =>
+        `<div class="line row"><div>${esc(name)}<small>${title(b)}</small></div>${offline(b) || b.failures ? pill("Unknown", true) : pill(on ? "On" : "Off")}</div>`,
+    )
+    .join("");
+}
+function controller(b) {
+  const s = b.status;
+  return `<article><div class="row"><h2>${title(b)}</h2>${pill(!b.contact ? "Awaiting contact" : offline(b) ? "Offline" : b.failures ? "Retrying" : "Online", offline(b) || b.failures)}</div>
+ <small>${esc(b.host)} · ${b.contact ? "Last contact " + ago(data.now - b.contact) : "Check pairing key and address"}</small>
+ ${
+   b.contact
+     ? `<p>${s.mode === "hold" ? "Hold" : "Automatic"} · Heat ${temp(s.heat)} · Cool ${temp(s.cool)}</p>
+ <small>Free heap ${(s.free / 1024).toFixed(1)} KiB · API low ${(s.low / 1024).toFixed(1)} KiB</small>`
+     : ""
+ }
+ ${outputs(b)}${b.alerts.map((a) => pill(a, true)).join(" ")}
+ <p>Inside alerts · ${b.minimum == null ? "No low limit" : temp(b.minimum)} / ${b.maximum == null ? "No high limit" : temp(b.maximum)}</p>
+ <div class="actions">${btn("Alert limits", "limits", b.id)}${b.can_hold && !offline(b) && !b.failures ? btn("Timed hold", "hold", b.id) : ""}${btn("Remove", "remove", b.id)}</div></article>`;
+}
+function draw() {
+  const group = data.devices.filter((b) => b.area === area.value);
+  const page = location.hash || "#overview";
+  document
+    .querySelectorAll("nav a")
+    .forEach((a) => a.classList.toggle("active", a.hash === page));
+  $("#units").textContent = celsius ? "°C" : "°F";
+  area.hidden = !group.length;
+  const hero = `<section class="hero">${artwork}<div><span class="kicker">AUTO-GARDEN &nbsp; / &nbsp; LOCAL</span>
+ <h1>${esc(area.value || "Your garden")}</h1>${group.length ? `<p>${group.filter((b) => !offline(b)).length} of ${group.length} controllers online · ${group.reduce((n, b) => n + b.alerts.length, 0)} active alerts</p>` : "<p>Connect a Pico to start collecting readings.</p>"}</div></section>`;
+  if (!group.length) {
+    view.innerHTML =
+      hero +
+      `<article><h2>Pair your first controller</h2><p>Enable the garden API on your Pico and enter its private address and pairing key. Controllers with the same area name appear together.</p>${buttonAdd}</article>`;
+    return;
+  }
+  if (page === "#controllers") {
+    view.innerHTML =
+      hero +
+      buttonAdd +
+      `<div class="grid">${group.map(controller).join("")}</div>`;
+    return;
+  }
+  if (page === "#alarms") {
+    const events = data.events.filter((e) =>
+      group.some((b) => b.id === e.device),
+    );
+    view.innerHTML =
+      hero +
+      `<article><h2>Alarm log</h2><p>Delivery · ${data.channels.map(esc).join(", ") || "Dashboard only"}</p>${events.map((e) => `<div class="line">${esc(e.message)}<small>${datetime(e.at)} · ${esc(e.delivery || "Local")}</small></div>`).join("") || "No recent alarms"}</article>`;
+    return;
+  }
+  const list = group.flatMap((b) =>
+    Object.entries(b.status.sensors || {}).map(([name, r]) => ({
+      b,
+      name,
+      r,
+      id: b.id + "/" + name,
+    })),
+  );
+  const chosen = list.find((x) => x.id === selected) || list[0];
+  selected = chosen?.id || "";
+  const cards = list
+    .map(({ b, name, r }, i) => {
+      const elapsed = r ? data.now - b.contact + r[1] : null;
+      const stale = offline(b) || !r || elapsed > 120;
+      return `<button class="reading" data-sample="${i}"><span class="row">${esc(name)}${pill(stale ? "Stale" : "Fresh", stale)}</span><b class="value">${r ? temp(r[0]) : "—"}</b><small>${title(b)} · ${r ? ago(elapsed) : "No reading"}</small></button>`;
+    })
+    .join("");
+  const history = chosen
+    ? `<article><div class="row"><h2>Sensor history</h2><select id="range" aria-label="History range">${[1, 6, 24, 168].map((h) => `<option value="${h}" ${h === hours ? "selected" : ""}>${h === 168 ? "7 days" : h + " hours"}</option>`).join("")}</select></div>
+ <select id="sensor" aria-label="History sensor">${list.map(({ b, name, id }, i) => `<option value="${i}" ${id === selected ? "selected" : ""}>${title(b)} · ${esc(name)}</option>`).join("")}</select><div id="plot">Loading…</div></article>`
+    : '<article>Waiting for sensor data. <a href="#controllers">Check controllers →</a></article>';
+  view.innerHTML =
+    hero +
+    (page === "#history"
+      ? history
+      : `<div class="grid">${cards}</div><div class="split">${history}<article><div class="row"><h2>Equipment</h2><a href="#controllers">Controllers →</a></div>${group.map(outputs).join("") || "No reported outputs"}</article></div>`);
+  if (chosen) {
+    $("#sensor").onchange = (e) => {
+      selected = list[e.target.value].id;
+      draw();
+    };
+    $("#range").onchange = (e) => {
+      hours = +e.target.value;
+      draw();
+    };
+    view.querySelectorAll("[data-sample]").forEach(
+      (el) =>
+        (el.onclick = () => {
+          selected = list[el.dataset.sample].id;
+          draw();
+          $("#plot").scrollIntoView({ block: "nearest" });
+        }),
+    );
+    plot(chosen, $("#plot"));
+  }
+}
+async function plot({ b, name }, el) {
+  let points;
+  try {
+    points = await api(
+      "history/" +
+        b.id +
+        "?sensor=" +
+        encodeURIComponent(name) +
+        "&hours=" +
+        hours,
+    );
+  } catch {
+    el.textContent = "History unavailable";
+    return;
+  }
+  if (!el.isConnected) return;
+  if (!points.length) {
+    el.textContent = "No samples in this period";
+    return;
+  }
+  const values = points.map((p) => p[1]);
+  const low = Math.min(...values),
+    high = Math.max(...values);
+  const start = data.now - hours * 3600;
+  const coords = points.map(([t, v]) => [
+    ((600 * (t - start)) / (data.now - start)).toFixed(2),
+    (50 - ((v - (low + high) / 2) * 84) / (high - low || 1)).toFixed(2),
+  ]);
+  const path = coords
+    .map(
+      (p, i) => (!i || points[i][0] - points[i - 1][0] > 120 ? "M" : "L") + p,
+    )
+    .join(" ");
+  el.innerHTML = `<svg class="chart" viewBox="0 0 600 100" preserveAspectRatio="none" aria-label="Reading history"><path d="${path}" fill="none" stroke="#25825c" stroke-width="2" vector-effect="non-scaling-stroke"/>${coords.map(([x, y], i) => (!i || points[i][0] - points[i - 1][0] > 120 ? `<circle cx="${x}" cy="${y}" r="3" fill="#25825c"/>` : "")).join("")}</svg>
+ <small class="row"><span>${datetime(start)}</span><span>${datetime(data.now)}</span></small>
+ <p>Low ${temp(low)} · High ${temp(high)} · ${points.length} samples</p><button>Download CSV</button>`;
+  el.querySelector("button").onclick = () => {
+    const rows = [
+      "utc,temperature_f",
+      ...points.map(([t, v]) => new Date(t * 1000).toISOString() + "," + v),
+    ];
+    const a = document.createElement("a");
+    a.download = "controller-" + b.id + "-" + name + ".csv";
+    a.href = URL.createObjectURL(
+      new Blob([rows.join("\n")], { type: "text/csv" }),
+    );
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+}
+view.addEventListener("click", (e) => {
+  const { action, id } = e.target.dataset;
+  if (!action) return;
+  const b = data.devices.find((d) => d.id === +id);
+  const field = (name, label, v = "", attrs = "required") =>
+    `<label>${label}<input name="${name}" value="${esc(v ?? "")}" ${attrs}></label>`;
+  const numeric = 'type="number" step="any"';
+  const [label, inputs] =
+    action === "register"
+      ? [
+          "Add controller",
+          field("name", "Controller name") +
+            field("area", "Growing area", area.value) +
+            field("host", "Private IPv4 address") +
+            field(
+              "secret",
+              "Pairing key",
+              "",
+              'type="password" required pattern="[a-fA-F0-9]{64}" autocomplete="off"',
+            ),
+        ]
+      : action === "limits"
+        ? [
+            "Save limits",
+            field("minimum", "Low temperature (°F)", b.minimum, numeric) +
+              field("maximum", "High temperature (°F)", b.maximum, numeric) +
+              "Leave blank to disable a limit.",
+          ]
+        : action === "hold"
+          ? [
+              "Start hold",
+              `<p>Hold for ${b.status.seconds / 60} minutes, then resume the local schedule.</p>` +
+                field(
+                  "heat",
+                  "Heating (°F)",
+                  b.status.heat,
+                  numeric + " required",
+                ) +
+                field(
+                  "cool",
+                  "Cooling (°F)",
+                  b.status.cool,
+                  numeric + " required",
+                ),
+            ]
+          : [
+              "Remove controller",
+              "This deletes this controller’s stored key, readings and alarm history. The Pico will keep operating.",
+            ];
+  $("#detail").innerHTML =
+    `<h2>${b ? title(b) : "Pair a Pico"}</h2><form id="edit">${inputs}<p role="alert"></p><button>${label}</button></form>`;
+  modal.showModal();
+  $("#edit").onsubmit = async (event) => {
+    event.preventDefault();
+    const form = event.target,
+      obj = Object.fromEntries(new FormData(form));
+    for (const key of ["minimum", "maximum", "heat", "cool"])
+      if (key in obj) obj[key] = obj[key] === "" ? null : Number(obj[key]);
+    if (action === "hold")
+      obj.expected = [b.status.heat, b.status.cool, b.status.seconds];
+    form.querySelector("button").disabled = true;
+    try {
+      await api(id ? id + "/" + action : action, obj);
+      modal.close();
+      await refresh(obj.area);
+    } catch (err) {
+      form.querySelector("[role=alert]").textContent = err.message;
+      form.querySelector("button").disabled = false;
+    }
+  };
+});
+async function refresh(preferred) {
+  const current = ++sequence;
+  try {
+    const state = await api("state");
+    if (sequence !== current) return;
+    data = state;
+    const names = [...new Set(data.devices.map((d) => d.area))];
+    const active = preferred || area.value;
+    area.replaceChildren(...names.map((name) => new Option(name, name)));
+    if (names.includes(active)) area.value = active;
+    $("#connection").textContent =
+      "Updated " + new Date(data.now * 1000).toLocaleTimeString();
+    draw();
+  } catch {
+    $("#connection").textContent = "Server unavailable · retrying";
+    view.textContent =
+      "Readings unavailable. Check the server or reload to sign in.";
+    data = { devices: [], channels: [], events: [] };
+    modal.close();
+  }
+}
+$("#units").onclick = () => {
+  celsius = !celsius;
+  localStorage.units = celsius ? "C" : "F";
+  draw();
+};
+area.onchange = draw;
+window.onhashchange = draw;
+refresh();
+setInterval(() => {
+  if (!modal.open && !document.hidden) refresh();
+}, 15000);

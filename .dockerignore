@@ -1,0 +1,5 @@
+*
+!requirements.txt
+!dashboard/
+!server/
+**/__pycache__

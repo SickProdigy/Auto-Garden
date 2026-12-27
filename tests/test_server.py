@@ -1,0 +1,144 @@
+import tempfile
+import time
+import unittest
+import json
+import hmac
+from unittest.mock import patch, MagicMock
+from server import alarms, device
+from server.app import create
+from server.store import Store
+
+SECRET = "ab" * 32
+AUTH = ("admin", "test-only-password")
+HEAD = {"X-Garden": "1"}
+
+
+def status():
+    return dict(
+        v=1,
+        mode="auto",
+        heat=69,
+        cool=75,
+        free=80000,
+        low=78000,
+        seconds=3600,
+        challenge="a" * 32,
+        sensors={"inside": [74, 5, 1]},
+        outputs={"Heating": False, "Cooling": True},
+    )
+
+
+class Test(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = tmp.name + "/state.db"
+        self.app = create(self.path, AUTH[1], {"email": {}})
+        self.client = self.app.test_client()
+        self.reg = dict(name="Climate", area="Room", host="192.168.2.4", secret=SECRET)
+        self.assertEqual(self.post("register", self.reg).status_code, 201)
+        self.store = Store(self.path, {"email": {}})
+
+    def post(self, path, obj):
+        return self.client.post("/api/" + path, json=obj, auth=AUTH, headers=HEAD)
+
+    def get(self, path="state"):
+        return self.client.get("/api/" + path, auth=AUTH).get_json()
+
+    def test_access(self):
+        self.assertEqual(self.client.get("/api/state").status_code, 401)
+        self.assertEqual(
+            self.client.post("/api/1/remove", json={}, auth=AUTH).status_code, 403
+        )
+        self.assertEqual(
+            self.post("register", dict(self.reg, host="127.0.0.1")).status_code, 400
+        )
+        self.assertEqual(self.post("register", self.reg).status_code, 409)
+        self.assertNotIn(SECRET, str(self.get()))
+
+    def test_history(self):
+        self.post("1/limits", dict(maximum=72))
+        now = int(time.time())
+        sample = status()
+        self.store.record(1, sample, now - 200)
+        self.store.record(1, sample, now - 190)
+        self.store.record(1, None, now - 150)
+        self.store.record(1, None, now - 90)
+        self.store.record(1, None, now - 75)
+        self.assertEqual(len(self.get()["events"]), 2)
+        sample["sensors"]["inside"] = [70, 2, 2]
+        self.store.record(1, sample, now)
+        self.assertEqual(len(self.get()["events"]), 4)
+        self.assertEqual(len(self.get("history/1?hours=1&sensor=inside")), 2)
+        self.assertEqual(self.get("history/2?hours=1&sensor=inside"), [])
+        fail = MagicMock(side_effect=TimeoutError())
+        self.store.deliver(fail)
+        self.assertEqual(fail.call_count, 4)
+        send = MagicMock()
+        self.store.deliver(send)
+        send.assert_not_called()
+        with patch("server.store.time.time", return_value=now + 120):
+            self.store.deliver(send)
+            self.store.deliver(send)
+        self.assertEqual(send.call_count, 4)
+        self.post("1/remove", {})
+        self.assertEqual(self.get()["events"], [])
+        self.assertEqual(self.get("history/1?hours=1&sensor=inside"), [])
+
+    def test_hold(self):
+        settings = dict(heat=70, cool=77, expected=[69, 75, 3600])
+        self.assertEqual(self.post("1/hold", settings).status_code, 409)
+        self.store.record(1, status())
+        with patch(
+            "server.device.exchange",
+            side_effect=[
+                status(),
+                dict(status(), mode="hold", heat=70, cool=77, challenge=None),
+            ],
+        ) as send:
+            self.assertEqual(self.post("1/hold", settings).status_code, 200)
+            self.assertEqual(send.call_count, 2)
+        self.assertFalse(self.get()["devices"][0]["can_hold"])
+
+    def test_transport(self):
+        with patch("server.device.http.client.HTTPConnection") as conn:
+            reply = conn.return_value.getresponse.return_value
+            raw = json.dumps(status()).encode()
+            reply.read.return_value = raw
+            reply.status = 200
+
+            def signature(*args):
+                n = conn.return_value.request.call_args.args[3]["X-Garden-Nonce"]
+                return hmac.digest(
+                    bytes.fromhex(SECRET),
+                    b"response\n" + n.encode() + b"\n" + raw,
+                    "sha256",
+                ).hex()
+
+            reply.getheader.side_effect = signature
+            self.assertEqual(device.exchange(self.reg), status())
+            reply.read.return_value = raw + b" "
+            with self.assertRaises(ValueError):
+                device.exchange(self.reg)
+
+    def test_notifications(self):
+        with patch("server.alarms.smtplib.SMTP_SSL") as smtp:
+            alarms.send(
+                "email",
+                {
+                    "host": "smtp.invalid",
+                    "from": "a@example.org",
+                    "to": "b@example.org",
+                },
+                "alarm",
+            )
+            smtp.return_value.__enter__.return_value.send_message.assert_called_once()
+        with patch("server.alarms.urllib.request.build_opener") as op:
+            op.return_value.open.return_value.__enter__.return_value.status = 204
+            for key in ("discord", "sms"):
+                alarms.send(
+                    key,
+                    {"url": "https://example.invalid", "to": "123", "token": "test"},
+                    "alarm",
+                )
+            self.assertEqual(op.return_value.open.call_count, 2)
