@@ -379,9 +379,9 @@ setInterval(() => {
 }, 15000);
 
 function editPlan(board, field) {
-  const draft = board.draft || { pins: board.status.pins || {}, schedules: [] };
+  const draft = board.draft || { pins: board.status.pins || {}, channels:board.status.channels || [], channel_count:board.status.channel_count, schedules: [] };
   const outputs = ["heat","cool","fan","humidifier","dehumidifier","intake","exhaust","light_a","light_b"];
-  const inputs = ["inside","outside","humidity_inside","humidity_outside","soil","sda","scl","up","down","resume"];
+  const inputs = ["inside","outside","humidity_inside","humidity_outside","soil","sda","scl","up","down","resume","buzzer"];
   const roles = inputs.concat(outputs);
   const pin = k => field(k, k.replaceAll("_"," ")+" GPIO",draft.pins[k],'type="number" min="0" max="28"');
   function relay(k) {

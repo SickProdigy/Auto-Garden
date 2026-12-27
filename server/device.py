@@ -80,6 +80,35 @@ def validate(s):
             isinstance(r, list) and len(r) == 3 and all(map(number, r)) and r[1] >= 0
         ):
             raise ValueError("Invalid sample")
+    if "channels" in s:
+        channels = s["channels"]
+        capacity = s.get("channel_count")
+        if (
+            type(capacity) != int
+            or not 1 <= capacity <= 8
+            or not isinstance(channels, list)
+            or len(channels) > capacity
+        ):
+            raise ValueError("Invalid channel capacity")
+        seen = set()
+        roles = set()
+        for item in channels:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid channel")
+            n = item.get("channel")
+            role = item.get("role")
+            if (
+                type(n) != int
+                or not 1 <= n <= capacity
+                or n in seen
+                or not isinstance(role, str)
+                or role in roles
+                or type(item.get("active_low", False)) != bool
+                or not isinstance(item.get("area", ""), str)
+            ):
+                raise ValueError("Invalid output assignment")
+            seen.add(n)
+            roles.add(role)
     if "soil" in s:
         soil = s["soil"]
         if (

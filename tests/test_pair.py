@@ -66,6 +66,50 @@ class Pair(unittest.TestCase):
             "garden_max_f": 85,
         }
         sensors = {"inside": Box(board_id="abcdef12", cached_f=72, sample_ms=8000)}
+        from scripts.equipment import Equipment
+        from scripts.hardware import initialize
+
+        class Pin:
+            OUT = 1
+
+            def __init__(self, n, mode, value):
+                self.v = value
+
+            def value(self, v):
+                self.v = v
+
+        pins = dict(
+            inside=10,
+            outside=11,
+            humidity_inside=12,
+            humidity_outside=13,
+            heat=16,
+            cool=15,
+            humidifier=18,
+            dehumidifier=19,
+            light_a=2,
+            light_b=3,
+            intake=4,
+            exhaust=5,
+            soil=26,
+            buzzer=20,
+        )
+        cfg["channels"] = [
+            dict(role="light_a", channel=1, active_low=True, area="Bench")
+        ]
+        mapped = initialize(cfg, pins, Pin)
+        indoor = sensors["inside"]
+        indoor.pins = pins
+        indoor.soil = [23000, 49]
+        indoor.clock_source = "DS3231"
+        indoor.extras = Box(
+            readings={"humidity_inside": (50, 9000), "humidity_outside": (60, 9000)},
+            outputs={k: mapped[k] for k in ("humidifier", "dehumidifier")},
+        )
+        indoor.equipment = Equipment(
+            {"light_a": {"periods": [[[0], "07:00", "22:00"]]}}, mapped
+        )
+        indoor.equipment.step((2026, 1, 1, 8, 0, 0, 0), 72, None, False)
         heat = Box(heater=Box(is_on=False), target_temp=68, temp_swing=1)
         ac = Box(ac=Box(is_on=False), target_temp=74, temp_swing=1)
         schedule = scheduler.ScheduleMonitor(ac, heat, cfg)
@@ -101,6 +145,13 @@ class Pair(unittest.TestCase):
                 state = device.exchange(reg, metrics=metrics)
                 self.assertEqual(state["sensors"]["inside"][0], 72)
                 self.assertLessEqual(metrics["payload_bytes"], 4096)
+            self.assertEqual(len(state["outputs"]), 8)
+            self.assertTrue(state["outputs"]["light_a"])
+            self.assertTrue(state["channels"][0]["active_low"])
+            self.assertEqual(state["soil"], [23000, 49])
+            print(
+                "Signed status reads", reads, "payload bytes", metrics["payload_bytes"]
+            )
             app.poll_once()
             client.post("/api/1/access", json={"allow": True}, auth=AUTH, headers=HEAD)
             response = client.get("/api/state", auth=AUTH).get_json()

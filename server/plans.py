@@ -24,6 +24,7 @@ ROLES = (
     "up",
     "down",
     "resume",
+    "buzzer",
 )
 
 
