@@ -34,9 +34,21 @@ def number(v):
     return type(v) in (int, float) and math.isfinite(v)
 
 
+class IncompatibleAPI(ValueError):
+    """Only raised after the signed response has been verified."""
+
+    def __init__(self, version):
+        self.version = version
+        super().__init__("Unsupported API version")
+
+
 def validate(s):
+    if isinstance(s, dict) and type(s.get("v")) is int and s["v"] != 1:
+        raise IncompatibleAPI(s["v"])
+
     if (
         not isinstance(s, dict)
+        or type(s.get("v")) is not int
         or s.get("v") != 1
         or s.get("mode") not in ("auto", "hold")
     ):

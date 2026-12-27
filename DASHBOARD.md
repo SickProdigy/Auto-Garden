@@ -86,3 +86,9 @@ docker compose up -d --no-build --wait dashboard
 ```
 
 The one-time helper refuses to overwrite an existing configuration. Staging continues using its private copy if the host file changes. Skip the helper for subsequent starts. The dashboard binds only to loopback and has no automatic restart policy. Use `docker compose down` with the same project and files to stop staging and retain its volumes.
+
+## Firmware compatibility and update policy
+
+Controllers shows the firmware identifier and the API version observed at the last compatible contact. A signed unsupported API version displays a warning until the next compatible poll or server restart. Poll failures block changes. Historical samples and enrollment remain intact.
+
+There is no remote installer. Before any future installation, require operator approval for the exact board and artifact, verify its publisher and digest against a trusted release manifest, and check the hardware profile and API version. Keep a private copy of the complete board configuration and last working firmware for rollback. A portable settings export intentionally omits credentials. Test with equipment disconnected. After interruption, leave outputs disconnected, restore the previous firmware and matching configuration over USB, and verify local control and signed identity before enabling controls. Never retry a pending hold after recovery.

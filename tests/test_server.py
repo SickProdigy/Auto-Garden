@@ -283,3 +283,26 @@ class Test(unittest.TestCase):
         ):
             self.app.poll_once()
         self.assertTrue(all(d["contact"] for d in self.get()["devices"]))
+
+    def test_interrupted_update(self):
+        self.store.record(1, status())
+        self.post("1/access", {"allow": True})
+        with self.assertRaises(device.IncompatibleAPI):
+            device.validate(dict(status(), v=2))
+        with patch(
+            "server.device.exchange",
+            side_effect=[device.IncompatibleAPI(2), TimeoutError(), status()],
+        ):
+            for _ in range(2):
+                self.app.poll_once()
+                d = self.get()["devices"][0]
+                self.assertEqual(d["incompatible"], 2)
+                self.assertFalse(d["can_hold"])
+                self.assertEqual(
+                    self.post("1/hold", {"heat": 68, "cool": 75}).status_code, 409
+                )
+            self.app.poll_once()
+        d = self.get()["devices"][0]
+        self.assertIsNone(d["incompatible"])
+        self.assertEqual(d["board"], "abcdef12")
+        self.assertEqual(len(self.get("history/1?hours=1&sensor=inside")), 1)

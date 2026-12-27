@@ -75,11 +75,12 @@ function outputs(b) {
 function controller(b) {
   const s = b.status;
   return `<article><div class="row"><h2>${title(b)}</h2>${pill(!b.contact ? "Awaiting contact" : offline(b) ? "Offline" : b.failures ? "Retrying" : "Online", offline(b) || b.failures)}</div>
+ ${b.incompatible != null ? pill("Unsupported API v" + b.incompatible + " · controls locked", true) : ""}
  <small>${esc(b.host)} · ${b.contact ? "Last contact " + ago(data.now - b.contact) : "Check pairing key and address"}</small>
  ${
    b.contact
      ? `<p>${s.mode === "hold" ? "Hold" : "Automatic"} · Heat ${temp(s.heat)} · Cool ${temp(s.cool)}</p>
- <small>Firmware ${esc(s.firmware || "unknown")} · API v${esc(s.v)} compatible</small>
+ <small>Firmware ${esc(s.firmware || "unknown")} · API v${esc(s.v)} ${b.failures ? "at last contact" : "compatible"}</small>
  ${s.runtime_seconds ? "<small>Commanded hours · " + s.runtime_seconds.map((v, i) => ["Heat", "Cool", "Fan / demand"][i] + " " + (v / 3600).toFixed(1)).join(" · ") + "</small>" : ""}
  <small>Free heap ${(s.free / 1024).toFixed(1)} KiB · API low ${(s.low / 1024).toFixed(1)} KiB</small>`
      : ""

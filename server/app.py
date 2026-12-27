@@ -21,6 +21,7 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
     app.config["MAX_CONTENT_LENGTH"] = 4096
     store = Store(path, channels, offline, stale)
     listener = Listener()
+    incompatible = {}
     locks = [threading.Lock() for _ in range(128)]
 
     def lock(i):
@@ -82,6 +83,9 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
                 row["can_hold"] = bool(
                     obj.pop("challenge", None) and row["control"] and row["board"]
                 )
+                row["incompatible"] = incompatible.get(d["id"])
+                if row["incompatible"] is not None:
+                    row["can_hold"] = False
                 row["status"] = obj
                 row["alerts"] = [
                     r[0]
@@ -239,6 +243,7 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
                 )
             elif action == "remove":
                 db.execute("DELETE FROM devices WHERE id=?", (i,))
+                incompatible.pop(i, None)
             elif action == "edit":
                 if not obj.get("secret"):
                     obj["secret"] = d["secret"]
@@ -252,6 +257,7 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
                 except sqlite3.IntegrityError:
                     return "Address already registered", 409
                 if changed:
+                    incompatible.pop(i, None)
                     db.execute("UPDATE enrollment SET control=0 WHERE device=?", (i,))
                     db.execute(
                         "UPDATE devices SET contact=NULL,status=NULL,created=?,failures=0 WHERE id=?",
@@ -314,6 +320,10 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
             if d:
                 try:
                     status = device.exchange(d)
+                    incompatible.pop(i, None)
+                except device.IncompatibleAPI as exc:
+                    incompatible[i] = exc.version
+                    status = None
                 except device.TRANSPORT_ERRORS:
                     status = None
                 store.record(i, status)
