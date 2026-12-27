@@ -61,3 +61,9 @@ Under **Controllers → Plan**, check pin assignments and prepare up to four def
 ## Optional LAN discovery
 
 Manual pairing requires no discovery service. For passive discovery, set GARDEN_LAN_IP to the private IPv4 address on the Docker host and start with `docker compose -f compose.yaml -f compose.discovery.yaml up -d --no-build dashboard`. Configure the same address as `garden_announce` on the Pico. Allow UDP 9818 only from the controller network. The server keeps up to 32 candidates for 150 seconds. It never scans addresses. Announcements expose board IDs and can be spoofed. Verify the ID and address before selecting Review. Enter the unique pairing key. A signed status response must match the selected ID. If the same board moves, edit its original entry.
+
+## Rules
+
+Choose **Controllers → Rules** to configure one rule per reported sensor. Set a direction, threshold, hysteresis and cooldown. Temperature values use °F. Humidity uses percentage points. Preview evaluates the latest stored sample without changing any state. Choose local logging or delivery through configured channels.
+
+A rule triggers at its threshold. An above rule recovers at threshold minus hysteresis. A below rule recovers at threshold plus hysteresis. Cooldown runs from the last trigger. Latches and timestamps survive a restart. A missing, stale or faulted sample leaves the latch unchanged. Automatic-only rules also pause during a hold or emergency override. Events appear under Alarms. Editing a rule resets its latch. Rules never send relay commands, queue actions for disconnected devices or depend on another controller to maintain local equipment protection.

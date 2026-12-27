@@ -205,3 +205,34 @@ class Test(unittest.TestCase):
         self.assertEqual(len(self.get()["devices"]), 2)
         with patch("server.discovery.time.monotonic", return_value=10**12):
             self.assertEqual(self.get()["suggestions"], [])
+
+    def test_rules(self):
+        now = int(time.time())
+        rule = {
+            "sensor": "inside",
+            "direction": "above",
+            "threshold": 73,
+            "band": 2,
+            "cooldown": 300,
+            "effect": "notify",
+            "condition": "automatic",
+        }
+        self.store.record(1, status(), now)
+        self.assertEqual(self.post("1/preview", rule).get_json()["decision"], "Trigger")
+        self.assertFalse(self.get()["events"])
+        self.assertEqual(self.post("1/rule", rule).status_code, 200)
+        self.store.record(1, status(), now + 1)
+        restarted = Store(self.path, {"email": {}})
+        restarted.record(1, status(), now + 2)
+        restarted.record(
+            1, dict(status(), mode="hold", sensors={"inside": [68, 1, 2]}), now + 3
+        )
+        restarted.record(1, dict(status(), sensors={"inside": [68, 160, 3]}), now + 4)
+        self.assertTrue(self.get()["devices"][0]["rules"][0]["active"])
+        restarted.record(1, dict(status(), sensors={"inside": [71, 1, 4]}), now + 5)
+        restarted.record(1, status(), now + 10)
+        self.assertFalse(self.get()["devices"][0]["rules"][0]["active"])
+        restarted.record(1, status(), now + 302)
+        self.assertEqual(
+            len([e for e in self.get()["events"] if "Trigger" in e["message"]]), 2
+        )

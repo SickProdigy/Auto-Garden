@@ -9,9 +9,9 @@ from concurrent.futures import ThreadPoolExecutor
 from flask import Flask, abort, request, send_from_directory
 from waitress import serve
 
-from . import alarms, device, plans
-from .store import Store
+from . import alarms, device, plans, rules
 from .discovery import Listener
+from .store import Store
 
 
 def create(path, password, channels, workers=False):
@@ -87,6 +87,12 @@ def create(path, password, channels, workers=False):
                     r[0]
                     for r in db.execute(
                         "SELECT reason FROM active WHERE device=?", (d["id"],)
+                    )
+                ]
+                row["rules"] = [
+                    dict(json.loads(r["spec"]), active=bool(r["latched"]))
+                    for r in db.execute(
+                        "SELECT * FROM rules WHERE device=?", (d["id"],)
                     )
                 ]
                 devices.append(row)
@@ -176,7 +182,42 @@ def create(path, password, channels, workers=False):
             access = db.execute(
                 "SELECT * FROM enrollment WHERE device=?", (i,)
             ).fetchone()
-            if action == "draft":
+            if action == "unrule":
+                if not isinstance(obj.get("sensor"), str):
+                    abort(400)
+                db.execute(
+                    "DELETE FROM rules WHERE device=? AND sensor=?", (i, obj["sensor"])
+                )
+            elif action in ("rule", "preview"):
+                state = json.loads(d["status"] or "{}")
+                try:
+                    rule = rules.validate(obj, state)
+                except ValueError as err:
+                    return str(err), 409
+                existing = db.execute(
+                    "SELECT * FROM rules WHERE device=? AND sensor=?",
+                    (i, rule["sensor"]),
+                ).fetchone()
+                same = existing and json.loads(existing["spec"]) == rule
+                if action == "preview":
+                    now = int(time.time())
+                    age = now - (d["contact"] or 0) if not d["failures"] else 999
+                    return {
+                        "decision": rules.evaluate(
+                            rule,
+                            state,
+                            age,
+                            now,
+                            existing["latched"] if same else False,
+                            existing["last"] if same else None,
+                        )
+                    }
+                if not same:
+                    db.execute(
+                        "INSERT OR REPLACE INTO rules(device,sensor,spec) VALUES(?,?,?)",
+                        (i, rule["sensor"], json.dumps(rule)),
+                    )
+            elif action == "draft":
                 try:
                     draft = plans.plan(obj)
                 except ValueError as err:

@@ -306,3 +306,7 @@ fieldset {
   border-radius: 12px;
   margin: 12px 0;
 }
+#automation {
+  float: none;
+  clear: both;
+}

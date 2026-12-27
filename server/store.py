@@ -3,6 +3,8 @@ import sqlite3
 import time
 from contextlib import contextmanager
 
+from . import rules
+
 
 class Store:
     def __init__(self, path, channels):
@@ -18,6 +20,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS enrollment(
               device INTEGER PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
               board TEXT UNIQUE, control INTEGER DEFAULT 0, draft TEXT);
+            CREATE TABLE IF NOT EXISTS rules(
+              device INTEGER REFERENCES devices ON DELETE CASCADE, sensor TEXT,
+              spec TEXT, latched INTEGER DEFAULT 0, last INTEGER, PRIMARY KEY(device,sensor));
             CREATE TABLE IF NOT EXISTS history(
               device INTEGER REFERENCES devices ON DELETE CASCADE, sensor TEXT,
               at INTEGER, value REAL, PRIMARY KEY(device,sensor,at));
@@ -107,6 +112,27 @@ class Store:
                             reasons.add(name + " below limit")
                         if d["maximum"] is not None and r[0] > d["maximum"]:
                             reasons.add(name + " above limit")
+                for row in db.execute(
+                    "SELECT * FROM rules WHERE device=?", (ident,)
+                ).fetchall():
+                    rule = json.loads(row["spec"])
+                    decision = rules.evaluate(
+                        rule, status, 0, now, row["latched"], row["last"]
+                    )
+                    if decision not in ("Trigger", "Recover"):
+                        continue
+                    firing = decision == "Trigger"
+                    db.execute(
+                        "UPDATE rules SET latched=?,last=? WHERE device=? AND sensor=?",
+                        (
+                            int(firing),
+                            now if firing else row["last"],
+                            ident,
+                            row["sensor"],
+                        ),
+                    )
+                    msg = f"{d['area']} / {d['name']} — {decision}: {row['sensor']} {rule['direction']} {rule['threshold']} (reading {status['sensors'][row['sensor']][0]})"
+                    self.event(db, ident, now, msg, rule["effect"] == "notify")
             for reason in sorted(old ^ reasons):
                 if reason in reasons:
                     db.execute("INSERT INTO active VALUES (?,?)", (ident, reason))
@@ -121,14 +147,17 @@ class Store:
                     + ": "
                     + reason
                 )
-                event = db.execute(
-                    "INSERT INTO events(device,at,message) VALUES(?,?,?)",
-                    (ident, now, message),
-                ).lastrowid
-                db.executemany(
-                    "INSERT INTO deliveries(event,channel,due) VALUES(?,?,?)",
-                    [(event, c, now) for c in self.channels],
-                )
+                self.event(db, ident, now, message, True)
+
+    def event(self, db, ident, now, message, notify):
+        event = db.execute(
+            "INSERT INTO events(device,at,message) VALUES(?,?,?)", (ident, now, message)
+        ).lastrowid
+        if notify:
+            db.executemany(
+                "INSERT INTO deliveries(event,channel,due) VALUES(?,?,?)",
+                [(event, c, now) for c in self.channels],
+            )
 
     def deliver(self, send):
         now = int(time.time())

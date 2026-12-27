@@ -85,7 +85,7 @@ function controller(b) {
  ${outputs(b)}${b.alerts.map((a) => pill(a, true)).join(" ")}
  <p>Inside alerts · ${b.minimum == null ? "No low limit" : temp(b.minimum)} / ${b.maximum == null ? "No high limit" : temp(b.maximum)}</p>
  <small>${b.board ? "Board " + esc(b.board) : "Waiting for signed identity"} · ${b.control ? "Timed holds allowed" : "Read only"}</small>
- <div class="actions">${btn("Plan", "draft", b.id)}${b.board ? btn(b.control ? "Revoke holds" : "Allow holds", "access", b.id) : ""}${btn("Edit", "edit", b.id)}${btn("Alert limits", "limits", b.id)}${b.can_hold && !offline(b) && !b.failures ? btn("Timed hold", "hold", b.id) : ""}${btn("Remove", "remove", b.id)}</div></article>`;
+ <div class="actions">${btn("Plan", "draft", b.id)}${b.contact || b.rules.length ? btn("Rules (" + b.rules.length + ")", "rule", b.id) : ""}${b.board ? btn(b.control ? "Revoke holds" : "Allow holds", "access", b.id) : ""}${btn("Edit", "edit", b.id)}${btn("Alert limits", "limits", b.id)}${b.can_hold && !offline(b) && !b.failures ? btn("Timed hold", "hold", b.id) : ""}${btn("Remove", "remove", b.id)}</div></article>`;
 }
 function draw() {
   const group = data.devices.filter((b) => b.area === area.value);
@@ -246,6 +246,7 @@ view.addEventListener("click", (e) => {
   const b = data.devices.find((d) => d.id === +id);
   const field = (name, label, v = "", attrs = "required") =>
     `<label>${label}<input name="${name}" value="${esc(v ?? "")}" ${attrs}></label>`;
+  if (action === "rule") return editRules(b, field);
   if (action === "draft") return editPlan(b, field);
   const numeric = 'type="number" step="any"';
   const [label, inputs] =
@@ -426,4 +427,56 @@ function editPlan(board, field) {
       form.querySelector("[role=alert]").textContent = err.message;
     }
   };
+}
+
+function editRules(board, field) {
+  const sensors = [
+    ...new Set([
+      ...Object.keys(board.status.sensors || {}),
+      ...board.rules.map((r) => r.sensor),
+    ]),
+  ];
+  $("#detail").innerHTML =
+    `<h2>${title(board)} · Rules</h2><p>One rule per sensor. Preview uses the latest stored reading. No relay commands.</p>
+ <label>Sensor<select id="source">${sensors.map((s) => `<option>${esc(s)}</option>`).join("")}</select></label><div id="editor"></div>`;
+  const source = $("#source");
+  function update() {
+    const sensor = source.value;
+    const rule = board.rules.find((r) => r.sensor === sensor);
+    const attrs = 'type="number" step="any" required';
+    $("#editor").innerHTML = `<form id="automation">
+ <label>Trigger<select name="direction"><option value="above">At or above</option><option value="below">At or below</option></select></label>
+ ${field("threshold", sensor.startsWith("humidity_") ? "Threshold (% RH)" : "Threshold (°F)", rule?.threshold, attrs)}
+ ${field("band", "Hysteresis", rule?.band ?? 2, attrs)}
+ ${field("cooldown", "Cooldown (seconds)", rule?.cooldown ?? 300, attrs)}
+ <label>Condition<select name="condition"><option value="always">Any mode</option><option value="automatic">Automatic mode only</option></select></label>
+ <label>Action<select name="effect"><option value="log">Record locally</option><option value="notify">Record and notify</option></select></label>
+ <p role="status">${rule?.active ? "Active" : ""}</p>
+ <button value="preview">Preview</button><button value="rule">Save rule</button>${rule ? '<button formnovalidate value="unrule">Delete rule</button>' : ""}</form>`;
+    const form = $("#automation");
+    if (rule)
+      for (const k of ["direction", "effect", "condition"])
+        form.elements[k].value = rule[k];
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const action = e.submitter.value;
+      const obj = { sensor, ...Object.fromEntries(new FormData(form)) };
+      for (const k of ["threshold", "band", "cooldown"])
+        obj[k] = Number(obj[k]);
+      const output = form.querySelector("[role=status]");
+      try {
+        const result = await api(board.id + "/" + action, obj);
+        if (action === "preview") output.textContent = result.decision;
+        else {
+          modal.close();
+          await refresh();
+        }
+      } catch (err) {
+        output.textContent = err.message;
+      }
+    };
+  }
+  source.onchange = update;
+  update();
+  modal.showModal();
 }

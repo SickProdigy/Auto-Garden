@@ -43,6 +43,29 @@ const assert = require("node:assert/strict");
       );
       await check();
       await page.click('a[href="#controllers"]');
+      await page.click("[data-action=draft]");
+      for (const [name, value] of Object.entries({
+        inside: "10",
+        heat: "16",
+        cool: "16",
+        time0: "06:00",
+        heat0: "68",
+        cool0: "74",
+      }))
+        await page.fill("#plan [name=" + name + "]", value);
+      await page.click("#plan button");
+      await page.waitForSelector("text=Pin conflict");
+      await page.fill("#plan [name=cool]", "15");
+      await page.click("#plan button");
+      await page.waitForSelector("#plan button", { state: "hidden" });
+      await page.click("[data-action=rule]");
+      await page.fill("[name=threshold]", "72");
+      await page.click("#automation [value=preview]");
+      await page.waitForSelector(
+        '#automation [role=status]:has-text("Trigger")',
+      );
+      await page.click("#automation [value=rule]");
+      await page.waitForSelector("text=Rules (1)");
       await page.click("[data-action=limits]");
       await page.fill("[name=maximum]", "78");
       await page.click("#edit button");
