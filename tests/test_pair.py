@@ -23,6 +23,11 @@ ROOT = Path(__file__).resolve().parents[2] / "Raspberry-Pi-Pico-Thermostat" / "S
     (ROOT / "garden.py").exists(), "Requires adjacent thermostat checkout"
 )
 class Pair(unittest.TestCase):
+    @unittest.skipUnless((ROOT / "publisher.py").exists(), "Requires push trial firmware")
+    def test_push_roundtrip(self):
+        self.push_mode = True
+        self.test_roundtrip()
+
     def test_roundtrip(self):
         spec = importlib.util.spec_from_loader("scripts", loader=None, is_package=True)
         pkg = importlib.util.module_from_spec(spec)
@@ -138,6 +143,63 @@ class Pair(unittest.TestCase):
             "secret": SECRET,
             "host": "192.168.1.123",
         }
+        if getattr(self, "push_mode", False):
+            from scripts.publisher import Publisher
+            from werkzeug.serving import make_server, WSGIRequestHandler
+
+            class Quiet(WSGIRequestHandler):
+                def log_request(self, *args):
+                    pass
+
+            listener = make_server("127.0.0.1", 0, app, request_handler=Quiet)
+            thread = threading.Thread(target=listener.serve_forever, daemon=True)
+            thread.start()
+            self.addCleanup(listener.server_close)
+            self.addCleanup(listener.shutdown)
+            cfg.update(garden_push="127.0.0.1", garden_port=listener.server_port)
+            pub = Publisher(cfg)
+            self.addCleanup(pub.close)
+            reg["host"] = "push:" + indoor.board_id
+            self.assertEqual(client.post("/api/register", json=reg, auth=AUTH, headers=HEAD).status_code, 201)
+
+            def send():
+                pub.started = None
+                deadline = time.monotonic() + 5
+                while True:
+                    pub.step(sensors, ac, heat, schedule, cfg)
+                    self.assertEqual(pub.errors, 0)
+                    if pub.sock is None:
+                        return
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(.0001)
+
+            send()
+            self.assertEqual(pub.accepted, 0)
+            for _ in range(reads):
+                send()
+            self.assertEqual(pub.accepted, reads)
+            print("Signed push reports", reads, "requests", pub.sent)
+            # A lost acknowledgement leaves the sender one token behind.
+            pub.token = "0" * 32
+            send()
+            self.assertEqual(pub.accepted, reads)
+            send()
+            self.assertEqual(pub.accepted, reads + 1)
+            state = client.get("/api/state", auth=AUTH).get_json()["devices"][0]["status"]
+            self.assertEqual(state["soil"], [23000, 49])
+            self.assertEqual(len(state["outputs"]), 8)
+            client.post("/api/1/access", json={"allow": True}, auth=AUTH, headers=HEAD)
+            result = client.post("/api/1/hold", auth=AUTH, headers=HEAD,
+                                 json=dict(heat=69, cool=75, expected=[68, 74, 3600]))
+            self.assertEqual(result.status_code, 202)
+            send()
+            self.assertEqual(heat.target_temp, 69)
+            send()
+            row = client.get("/api/state", auth=AUTH).get_json()["devices"][0]
+            self.assertFalse(row["pending"])
+            self.assertEqual(row["status"]["mode"], "hold")
+            return
+
         self.assertEqual(
             client.post("/api/register", json=reg, auth=AUTH, headers=HEAD).status_code,
             201,

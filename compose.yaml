@@ -3,7 +3,7 @@ services:
     build: .
     network_mode: bridge
     ports:
-      - "127.0.0.1:${GARDEN_PORT:-8187}:8080"
+      - "${GARDEN_BIND:-127.0.0.1}:${GARDEN_PORT:-8187}:8080"
     volumes:
       - type: bind
         source: ${GARDEN_DATA:-./data}

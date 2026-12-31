@@ -111,3 +111,45 @@ Use **Add area** to plan a space before pairing devices. Areas remain after the 
 The Pico can report light (`lux`), pressure (`pressure_hpa`), CO₂ (`co2_ppm`), recent motion (`motion`), supplemental temperatures (`bme280_f`, `sht31_f`) and humidity (`humidity_bme280`, `humidity_sht31`). Select a reading for history or CSV. Temperature display units do not change the units of the other readings. Temperature rules and exports use Fahrenheit. For a motion notification choose **At or above**, threshold 1 and hysteresis 1. The Pico holds recent motion for 30 seconds and a slower poll may miss it. Rules can record or notify. They do not command relays.
 
 Enable each sensor locally as described in PROFILES.md in the [thermostat repository](/sickprodigy/Raspberry-Pi-Pico-Thermostat). The server pin editor saves draft assignments only.
+
+## Push versus polling trial
+
+Track [issue 41](/sickprodigy/Auto-Garden/issues/41). Use the matching
+`experiment/push-telemetry` thermostat worktree. Use a separate test project,
+private garden.json and writable data directory as described above. Keep
+the live dashboard and its data separate. The default bind remains loopback.
+For an isolated trusted LAN, set GARDEN_BIND to the test server's private
+IPv4 address and GARDEN_PORT to an unused port such as 8188 in the trial
+checkout's private .env. HTTP is unencrypted. Use a single dashboard process.
+
+```sh
+docker compose -p garden-push-trial build --builder server-isolated dashboard
+docker compose -p garden-push-trial up -d --no-build --wait dashboard
+```
+
+In Controllers use the Pico IPv4 address for polling. Edit that same entry to
+`push:abcdef1234567890` using the actual lowercase board ID from the Pico.
+Changing the address resets hold permission. The Pico must also switch
+transports. Use the same unique key for the same board. The dashboard
+skips polling push entries. A signed bootstrap gets a one-use token.
+Each authenticated report returns a fresh token. After a lost reply or
+restart the next report refreshes the token and the Pico resends current
+status. Bootstrap and replayed reports never update last contact.
+The dashboard shows Delayed after 60 seconds and uses the configured
+offline threshold (default 90 seconds). Offline alerts run on the worker cycle.
+
+Only timed holds can be queued. Requests expire after 60 seconds or on server
+restart. A changed schedule mode, duration or target cancels delivery.
+Revoking permission cancels unsent requests. Once sent, verify the next
+reported mode and targets before retrying. A lost reply can leave delivery
+uncertain. No offline history is buffered.
+
+For the host comparison run the following from this checkout with dependencies
+installed and the adjacent thermostat worktree present. Check for skipped tests.
+
+```sh
+PYTHONPATH=tests GARDEN_TEST_READS=1000 python3 -B -m unittest -v test_pair test_server.Test.test_push
+```
+
+The host run uses simulated readings and heap. See AUTO-GARDEN.md in the
+thermostat repository for the physical trial.

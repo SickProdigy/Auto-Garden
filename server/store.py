@@ -208,6 +208,8 @@ class Store:
                 )
                 self.event(db, ident, now, message, True)
 
+        return status is not None
+
     def event(self, db, ident, now, message, notify):
         event = db.execute(
             "INSERT INTO events(device,at,message) VALUES(?,?,?)", (ident, now, message)

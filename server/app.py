@@ -1,3 +1,4 @@
+import re
 import hmac
 import json
 import os
@@ -11,6 +12,7 @@ from waitress import serve
 from . import database, alarms, device, plans, rules
 from .discovery import Listener
 from .store import Store
+from .push import Push
 from .storage import Storage, cutoff as retention_cutoff
 
 
@@ -30,9 +32,12 @@ def create(
     def lock(i):
         return locks[i % len(locks)]
 
+    push = Push(store, lock)
+    app.add_url_rule("/api/v1/push/<board>", "push_report", push.receive, methods=["POST"])
+
     @app.before_request
     def protect():
-        if request.path == "/health":
+        if request.path == "/health" or request.endpoint == "push_report":
             return
         auth = request.authorization
         if (
@@ -112,6 +117,9 @@ def create(
                 row["can_hold"] = bool(
                     obj.pop("challenge", None) and row["control"] and row["board"]
                 )
+                row["pending"] = push.phase(d["id"])
+                if row["pending"]:
+                    row["can_hold"] = False
                 row["incompatible"] = incompatible.get(d["id"])
                 if row["incompatible"] is not None:
                     row["can_hold"] = False
@@ -174,7 +182,9 @@ def create(
     def identity(obj):
         try:
             name, area = obj["name"].strip(), obj["area"].strip()
-            host = device.address(obj["host"])
+            host = obj["host"]
+            if not re.fullmatch("push:[0-9a-f]{8,40}", host):
+                host = device.address(host)
             secret = obj["secret"].strip()
             if (
                 len(secret) != 64
@@ -290,6 +300,7 @@ def create(
                     (json.dumps(draft), i),
                 )
             elif action == "access":
+                push.commands.pop(i, None)
                 if not access or not access["board"]:
                     return "Pair compatible firmware first", 409
                 db.execute(
@@ -297,6 +308,7 @@ def create(
                     (int(obj.get("allow") is True), i),
                 )
             elif action == "remove":
+                push.clear(i)
                 db.execute("DELETE FROM devices WHERE id=?", (i,))
                 incompatible.pop(i, None)
             elif action == "edit":
@@ -313,6 +325,7 @@ def create(
                     return "Address already registered", 409
                 db.execute(store.insert_area, (area,))
                 if changed:
+                    push.clear(i)
                     incompatible.pop(i, None)
                     db.execute("UPDATE enrollment SET control=0 WHERE device=?", (i,))
                     db.execute(
@@ -336,6 +349,8 @@ def create(
                     abort(400)
                 if not d["contact"] or d["failures"] or time.time() - d["contact"] > 60:
                     abort(409)
+                if d["host"].startswith("push:"):
+                    return push.queue(d, obj.get("expected"), h, c)
                 try:
                     current = device.exchange(d)
                     if (
@@ -373,6 +388,10 @@ def create(
         with lock(i):
             with store.db() as db:
                 d = db.execute("SELECT * FROM devices WHERE id=?", (i,)).fetchone()
+            if d and d["host"].startswith("push:"):
+                if time.time() - (d["contact"] or d["created"]) >= offline:
+                    store.record(i, None)
+                return
             if d:
                 try:
                     status = device.exchange(d)

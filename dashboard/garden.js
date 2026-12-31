@@ -87,7 +87,9 @@ function outputs(b) {
 }
 function controller(b) {
   const s = b.status;
-  return `<article><div class="row"><h2>${title(b)}</h2>${pill(!b.contact ? "Awaiting contact" : offline(b) ? "Offline" : b.failures ? "Retrying" : "Online", offline(b) || b.failures)}</div>
+  const delayed = b.host.startsWith("push:") && data.now - b.contact >= 60;
+  const label = !b.contact ? "Awaiting contact" : offline(b) ? "Offline" : b.failures ? "Retrying" : delayed ? "Delayed" : "Online";
+  return `<article><div class="row"><h2>${title(b)}</h2>${pill(label, label !== "Online")}</div>
  ${b.incompatible != null ? pill("Unsupported API v" + b.incompatible + " · controls locked", true) : ""}
  <small>${esc(b.host)} · ${b.contact ? "Last contact " + ago(data.now - b.contact) : "Check pairing key and address"}</small>
  ${
@@ -98,6 +100,8 @@ function controller(b) {
  <small>Free heap ${(s.free / 1024).toFixed(1)} KiB · API low ${(s.low / 1024).toFixed(1)} KiB</small>`
      : ""
  }
+ ${Array.isArray(s.bench) ? `<small>Max control gap ${esc(s.bench[3])} ms · Idle heap ${esc(s.bench[4])} B</small>` : ""}
+ ${b.pending ? pill(esc(b.pending), true) : ""}
  ${outputs(b)}${b.alerts.map((a) => pill(a, true)).join(" ")}
  <p>Inside alerts · ${b.minimum == null ? "No low limit" : temp(b.minimum)} / ${b.maximum == null ? "No high limit" : temp(b.maximum)}</p>
  <small>${b.board ? "Board " + esc(b.board) : "Waiting for signed identity"} · ${b.control ? "Timed holds allowed" : "Read only"}</small>
@@ -290,7 +294,7 @@ view.addEventListener("click", (e) => {
               field("area", "Growing area", area.value) +
               field(
                 "host",
-                "Private IPv4 address",
+                "Private IPv4 address or push:boardid",
                 candidate?.host || b?.host,
               ) +
               field(
@@ -310,7 +314,7 @@ view.addEventListener("click", (e) => {
             ]
           : action === "hold"
             ? [
-                "Start hold",
+                b.host.startsWith("push:") ? "Queue hold" : "Start hold",
                 `<p>Hold for ${b.status.seconds / 60} minutes, then resume the local schedule.</p>` +
                   field(
                     "heat",

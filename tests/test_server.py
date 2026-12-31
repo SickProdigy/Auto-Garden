@@ -56,6 +56,54 @@ class Test(unittest.TestCase):
     def get(self, path="state"):
         return self.client.get("/api/" + path, auth=AUTH).get_json()
 
+    def test_push(self):
+        reg = dict(self.reg, host="push:abcdef12")
+        self.assertEqual(self.post("1/edit", reg).status_code, 200)
+        path = "/api/v1/push/abcdef12"
+
+        def report(token="", state=None, secret=SECRET):
+            body = json.dumps(state).encode() if state else b""
+            nonce = "c" * 32
+            prefix = f"push\nabcdef12\n{nonce}\n{token}\n".encode()
+            signature = hmac.digest(bytes.fromhex(secret), prefix + body, "sha256").hex()
+            return self.client.post(path, data=body, headers={
+                "X-Garden-Nonce": nonce, "X-Garden-Token": token,
+                "X-Garden-Signature": signature,
+            })
+
+        def ack(response):
+            self.assertEqual(response.status_code, 200)
+            return json.loads(response.data[64:])
+
+        self.assertEqual(report(secret="dd" * 32).status_code, 403)
+        token = ack(report())["token"]
+        self.assertIsNone(self.get()["devices"][0]["contact"])
+        self.assertEqual(report(token, dict(status(), board="ffffffff")).status_code, 403)
+        self.assertEqual(report(token, {"v": 2}).status_code, 400)
+        first = ack(report(token, status()))
+        self.assertTrue(first["accepted"])
+        self.assertFalse(ack(report(token, status()))["accepted"])
+        self.assertEqual(len(self.get("history/1?hours=1&sensor=inside")), 1)
+        with patch.object(device, "exchange") as exchange:
+            self.app.poll_once()
+            exchange.assert_not_called()
+        command = dict(heat=70, cool=77, expected=[69, 75, 3600])
+        self.assertEqual(self.post("1/hold", command).status_code, 409)
+        self.post("1/access", {"allow": True})
+        self.assertEqual(self.post("1/hold", command).status_code, 202)
+        self.post("1/access", {"allow": False})
+        second = ack(report(first["token"], status()))
+        self.assertNotIn("hold", second)
+        with patch("time.time", return_value=time.time() + 100):
+            self.app.poll_once()
+            self.assertIn("Controller offline", self.get()["devices"][0]["alerts"])
+        self.app = create(self.path, AUTH[1], {"email": {}})
+        self.client = self.app.test_client()
+        restart = ack(report(second["token"], status()))
+        self.assertFalse(restart["accepted"])
+        self.assertTrue(ack(report(restart["token"], status()))["accepted"])
+        self.assertFalse(self.get()["devices"][0]["alerts"])
+
     def test_between_poll_alarm(self):
         self.store.record(1, status())
         for _ in range(2):
