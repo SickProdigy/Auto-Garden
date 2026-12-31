@@ -19,6 +19,21 @@ const assert = require("node:assert/strict");
           ),
         );
       await page.goto("http://127.0.0.1:18924/");
+      await page.click("#storage");
+      await page.waitForSelector("dialog:has-text('SQLite')");
+      if (await page.locator('#database-settings option[value="mariadb"]').count()) {
+        await page.selectOption('[name="engine"]', "mariadb");
+        await page.waitForSelector("fieldset input[name=password]");
+        await check();
+        await page.selectOption('[name="engine"]', "sqlite");
+        await page.selectOption('[name="unit"]', "months");
+        await page.fill('[name="duration"]', "12");
+        if (width === 375) await page.selectOption('[name="unit"]', "all");
+        page.once("dialog", prompt => prompt.accept());
+        await page.click('#database-settings button[value="save"]');
+        await page.waitForSelector("dialog:has-text('Restart the dashboard')");
+      }
+      await page.keyboard.press("Escape");
       await page.click("[data-action=register]");
       for (const [k, v] of Object.entries({
         area: "Test",

@@ -1,7 +1,6 @@
 import hmac
 import json
 import os
-import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -9,17 +8,21 @@ from concurrent.futures import ThreadPoolExecutor
 from flask import Flask, abort, request, send_from_directory
 from waitress import serve
 
-from . import alarms, device, plans, rules
+from . import database, alarms, device, plans, rules
 from .discovery import Listener
 from .store import Store
+from .storage import Storage, cutoff as retention_cutoff
 
 
-def create(path, password, channels, workers=False, offline=90, stale=120):
+def create(
+    path, password, channels, workers=False, offline=90, stale=120, storage=None
+):
     if not isinstance(password, str) or len(password) < 16:
         raise ValueError("Configure a password of at least 16 characters")
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 4096
     store = Store(path, channels, offline, stale)
+    retention = storage.active if storage else {"retention_days": 90}
     listener = Listener()
     incompatible = {}
     locks = [threading.Lock() for _ in range(128)]
@@ -61,7 +64,33 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
 
     @app.get("/health")
     def health():
+        try:
+            with store.db() as db:
+                db.execute("SELECT id FROM devices LIMIT 1")
+        except database.DATABASE_ERRORS:
+            return "Database unavailable", 503
         return "ok"
+
+    @app.route("/api/storage", methods=["GET", "POST"])
+    def storage_settings():
+        if storage is None:
+            return {
+                "engine": "mariadb" if store.maria else "sqlite",
+                "managed": True,
+                "retention_days": retention["retention_days"],
+            }
+        if request.method == "GET":
+            return storage.describe()
+        obj = fields()
+        if obj.get("action") not in ("test", "save"):
+            abort(400)
+        try:
+            return storage.configure(obj)
+        except (ValueError, OSError, *database.DATABASE_ERRORS):
+            return (
+                "Check the database, login, dedicated schema and permissions. No switch applied.",
+                409,
+            )
 
     @app.get("/")
     @app.get("/<filename>")
@@ -88,7 +117,7 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
                     row["can_hold"] = False
                 row["status"] = obj
                 row["alerts"] = [
-                    r[0]
+                    r["reason"]
                     for r in db.execute(
                         "SELECT reason FROM active WHERE device=?", (d["id"],)
                     )
@@ -100,12 +129,14 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
                     )
                 ]
                 devices.append(row)
-            areas = [r[0] for r in db.execute("SELECT name FROM areas ORDER BY name")]
+            areas = [
+                r["name"] for r in db.execute("SELECT name FROM areas ORDER BY name")
+            ]
             events = list(
                 map(
                     dict,
                     db.execute(
-                        """SELECT e.*,group_concat(d.channel||' '||CASE WHEN sent IS NOT NULL THEN 'sent' WHEN attempts>=5 THEN 'failed' ELSE 'pending' END) AS delivery FROM events e LEFT JOIN deliveries d ON e.id=d.event GROUP BY e.id ORDER BY e.id DESC LIMIT 100"""
+                        """SELECT e.*,group_concat(concat(d.channel,' ',CASE WHEN sent IS NOT NULL THEN 'sent' WHEN attempts>=5 THEN 'failed' ELSE 'pending' END)) AS delivery FROM events e LEFT JOIN deliveries d ON e.id=d.event GROUP BY e.id,e.device,e.at,e.message ORDER BY e.id DESC LIMIT 100"""
                     ),
                 )
             )
@@ -127,7 +158,7 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
             abort(400)
         with store.db() as db:
             return [
-                list(r)
+                [r["at"], r["value"]]
                 for r in db.execute(
                     "SELECT at,value FROM history WHERE device=? AND sensor=? AND at>=? ORDER BY at",
                     (i, request.args.get("sensor"), int(time.time()) - 3600 * hours),
@@ -170,9 +201,7 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
                     (name, name),
                 ).rowcount:
                     return "Move controllers before removing an area", 409
-            elif not db.execute(
-                "INSERT OR IGNORE INTO areas VALUES(?)", (name,)
-            ).rowcount:
+            elif not db.execute(store.insert_area, (name,)).rowcount:
                 return "Area already exists", 409
         return {"ok": True}
 
@@ -181,12 +210,14 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
         obj = fields()
         name, area, host, secret = identity(obj)
         with store.db() as db:
-            cur = db.execute(
-                "INSERT OR IGNORE INTO devices(name,area,host,secret,created) VALUES(?,?,?,?,?)",
-                (name, area, host, secret, int(time.time())),
-            )
-            if not cur.rowcount:
+            try:
+                cur = db.execute(
+                    "INSERT INTO devices(name,area,host,secret,created) VALUES(?,?,?,?,?)",
+                    (name, area, host, secret, int(time.time())),
+                )
+            except database.INTEGRITY_ERRORS:
                 return "Address already registered", 409
+            db.execute(store.insert_area, (area,))
             expected = obj.get("board")
             if expected:
                 if {"board": expected, "host": host} not in listener.recent():
@@ -196,7 +227,7 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
                         "INSERT INTO enrollment(device,board) VALUES(?,?)",
                         (cur.lastrowid, expected),
                     )
-                except sqlite3.IntegrityError:
+                except database.INTEGRITY_ERRORS:
                     abort(409)
             return {"id": cur.lastrowid}, 201
 
@@ -244,7 +275,7 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
                     }
                 if not same:
                     db.execute(
-                        "INSERT OR REPLACE INTO rules(device,sensor,spec) VALUES(?,?,?)",
+                        "REPLACE INTO rules(device,sensor,spec) VALUES(?,?,?)",
                         (i, rule["sensor"], json.dumps(rule)),
                     )
             elif action == "draft":
@@ -253,8 +284,10 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
                 except ValueError as err:
                     return str(err), 409
                 db.execute(
-                    "INSERT INTO enrollment(device,draft) VALUES(?,?) ON CONFLICT(device) DO UPDATE SET draft=excluded.draft",
-                    (i, json.dumps(draft)),
+                    "UPDATE enrollment SET draft=? WHERE device=?"
+                    if access
+                    else "INSERT INTO enrollment(draft,device) VALUES(?,?)",
+                    (json.dumps(draft), i),
                 )
             elif action == "access":
                 if not access or not access["board"]:
@@ -276,8 +309,9 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
                         "UPDATE devices SET name=?,area=?,host=?,secret=? WHERE id=?",
                         (name, area, host, secret, i),
                     )
-                except sqlite3.IntegrityError:
+                except database.INTEGRITY_ERRORS:
                     return "Address already registered", 409
+                db.execute(store.insert_area, (area,))
                 if changed:
                     incompatible.pop(i, None)
                     db.execute("UPDATE enrollment SET control=0 WHERE device=?", (i,))
@@ -352,10 +386,11 @@ def create(path, password, channels, workers=False, offline=90, stale=120):
 
     def cycle():
         with store.db() as db:
-            ids = [r[0] for r in db.execute("SELECT id FROM devices")]
-            cutoff = int(time.time()) - 90 * 86400
-            db.execute("DELETE FROM history WHERE at<?", (cutoff,))
-            db.execute("DELETE FROM events WHERE at<?", (cutoff,))
+            ids = [r["id"] for r in db.execute("SELECT id FROM devices")]
+            cutoff = retention_cutoff(retention, int(time.time()))
+            if cutoff is not None:
+                db.execute("DELETE FROM history WHERE at<?", (cutoff,))
+                db.execute("DELETE FROM events WHERE at<?", (cutoff,))
         with ThreadPoolExecutor(max_workers=8) as pool:
             list(pool.map(poll, ids))
 
@@ -381,14 +416,16 @@ if __name__ == "__main__":
     os.umask(0o077)
     with open("/run/garden.json") as file:
         config = json.load(file)
+    storage = Storage(config)
     serve(
         create(
-            "/data/garden.db",
+            storage.target,
             config["password"],
             config.get("channels", {}),
             True,
             config.get("offline_seconds", 90),
             config.get("stale_seconds", 120),
+            storage=storage,
         ),
         host="0.0.0.0",
         port=8080,

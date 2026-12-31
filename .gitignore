@@ -7,3 +7,8 @@ config.json
 temp_logs.csv
 garden.json
 __pycache__/
+
+/data/
+/stage/
+/mariadb-data/
+/.env

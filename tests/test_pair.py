@@ -52,7 +52,8 @@ class Pair(unittest.TestCase):
         web.socket = socket.socket()
         web.socket.bind(("127.0.0.1", 0))
         web.socket.listen(1)
-        web.socket.settimeout(1)
+        # A slow temporary database write between polls must not consume a request slot.
+        web.socket.settimeout(5)
         self.addCleanup(web.socket.close)
         cfg = {
             "garden_enabled": True,
@@ -100,6 +101,14 @@ class Pair(unittest.TestCase):
         mapped = initialize(cfg, pins, Pin)
         indoor = sensors["inside"]
         indoor.pins = pins
+        if (ROOT / "environment.py").exists():
+            from scripts.environment import Environment
+
+            group = Environment(None, {"bh1750": 35, "scd40": 98, "bme280": 118, "sht31": 68}, None)
+            for key, value in dict(lux=1000, co2_ppm=720, motion=1, pressure_hpa=1008,
+                                   bme280_f=72, sht31_f=73, humidity_sht31=52, humidity_bme280=53).items():
+                group.samples[key] = (value, 9000)
+            indoor.environment = group
         indoor.soil = [23000, 49]
         indoor.clock_source = "DS3231"
         indoor.extras = Box(
@@ -145,6 +154,9 @@ class Pair(unittest.TestCase):
                 state = device.exchange(reg, metrics=metrics)
                 self.assertEqual(state["sensors"]["inside"][0], 72)
                 self.assertLessEqual(metrics["payload_bytes"], 4096)
+            if hasattr(indoor, "environment"):
+                self.assertEqual(state["sensors"]["co2_ppm"], [720, 1, 9000])
+                self.assertEqual(state["sensors"]["pressure_hpa"], [1008, 1, 9000])
             self.assertEqual(len(state["outputs"]), 8)
             self.assertTrue(state["outputs"]["light_a"])
             self.assertTrue(state["channels"][0]["active_low"])

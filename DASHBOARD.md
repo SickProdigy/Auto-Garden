@@ -1,5 +1,7 @@
 # Auto-Garden server
 
+[Database setup](DATABASE.md) covers SQLite, an existing MariaDB service and the bundled database example. SQLite is the default. The database screen shows the active engine and retention.
+
 The dashboard starts empty and only shows readings received from paired controllers. One Pico can manage an area, or boards sharing an area name appear together. Version 1 supports the [Pico Thermostat](/sickprodigy/Raspberry-Pi-Pico-Thermostat) temperature and equipment model. The older main.py in this repository predates the signed API.
 
 ## Start on Debian
@@ -10,6 +12,8 @@ Use a private location for garden.json. The container runs as UID 10001 and need
 umask 077
 python3 -c 'import json,secrets; json.dump({"password":secrets.token_urlsafe(32),"channels":{}},open("garden.json","x"))'
 setfacl -m u:10001:r garden.json
+mkdir -p data
+setfacl -m u:10001:rwx data
 docker compose build --builder server-isolated dashboard
 docker compose up -d --no-build dashboard
 docker compose ps
@@ -17,13 +21,13 @@ docker compose ps
 
 For a file created as mode 0600 by a different UID, grant UID 10001 read access **before starting** with `setfacl -m u:10001:r garden.json` or use an equivalent restricted host ACL. The compose file accepts GARDEN_CONFIG for an alternative path. Other Docker hosts can select their own builder.
 
-Open <http://127.0.0.1:8187/> on Debian and sign in as admin with the generated password. For a remote browser, forward the port through SSH or use a trusted TLS reverse proxy. The dashboard uses HTTP Basic authentication. Keep it on loopback without TLS. GARDEN_PORT changes the host port. The service uses the existing Docker bridge and the history volume for SQLite. Protect that volume and backups because they include pairing keys. Run one instance per database. Stop with `docker compose down` to retain history.
+Open <http://127.0.0.1:8187/> on Debian and sign in as admin with the generated password. For a remote browser, forward the port through SSH or use a trusted TLS reverse proxy. The dashboard uses HTTP Basic authentication. Keep it on loopback without TLS. GARDEN_PORT changes the host port. The service uses the existing Docker bridge and the local data directory for SQLite. Protect that directory and backups because they include pairing keys. Run one instance per database. Stop with `docker compose down` to retain history.
 
 ## Pair and monitor
 
 1. Follow AUTO-GARDEN.md in the thermostat repository. Use a unique 32-byte key on each Pico. Start read-only on an isolated network. The Pico's original HTTP interface remains unauthenticated. Signed API requests and responses are not encrypted.
 2. Choose **Add controller** and enter a name, area, private IPv4 address and 64-character hex key. Wait for the first successful poll. A wrong key, unreachable board or unsupported firmware leaves the entry awaiting contact. Use **Edit** to update an address or rotate a key without losing history. Revoke the previous key on the Pico as well.
-3. Select a reading to inspect its graph. History offers 1 hour, 6 hours, 24 hours and 7 days. CSV uses UTC and Fahrenheit. The display can switch units. Settings forms use Fahrenheit. Local history and alarms are retained for 90 days. Removing a controller deletes its server records.
+3. Select a reading to inspect its graph. History offers 1 hour, 6 hours, 24 hours and 7 days. CSV uses UTC and Fahrenheit. The display can switch units. Settings forms use Fahrenheit. Choose Forever, Days or Calendar months for history and alarms under Database settings. Removing a controller deletes its server records.
 4. Set inside temperature limits under **Controllers**. The server polls in parallel, waits 15 seconds between rounds and stores distinct samples. It marks a controller offline after 90 seconds without contact and treats samples older than 120 seconds as stale. Graphs leave gaps for outages over 120 seconds. A stale sample cannot clear an active temperature alarm.
 5. Timed holds are available only when explicitly enabled on a reachable board in automatic mode. The server checks the current targets and duration again before submitting. The Pico decides whether to accept a hold. Continue editing schedules locally. There are no direct equipment switches.
 
@@ -76,16 +80,15 @@ Set optional integer `offline_seconds` and `stale_seconds` values in garden.json
 
 ## Isolated staging
 
-For a temporary local stack with a separate SQLite volume and a private configuration volume, use this from the checkout with a newly generated garden.json containing no notification channels. Set the Compose project name as shown so the setup helper uses the matching locally built image.
+For a temporary local stack use separate private host paths. Prepare `./stage/data` and `./stage/garden.json` with the same permissions as above. Keep notifications disabled in the staging configuration. Existing installations must migrate their data before switching Compose definitions. See [Database setup](DATABASE.md).
 
 ```sh
 export COMPOSE_PROJECT_NAME=auto-garden-stage COMPOSE_FILE=compose.yaml:compose.stage.yaml
 docker compose build --builder server-isolated dashboard
-docker compose run -T --no-deps --pull never --rm stage-config < garden.json
 docker compose up -d --no-build --wait dashboard
 ```
 
-The one-time helper refuses to overwrite an existing configuration. Staging continues using its private copy if the host file changes. Skip the helper for subsequent starts. The dashboard binds only to loopback and has no automatic restart policy. Use `docker compose down` with the same project and files to stop staging and retain its volumes.
+Override the two paths with GARDEN_STAGE_DATA and GARDEN_STAGE_CONFIG. The example binds to loopback and disables automatic restart.
 
 ## Firmware compatibility and update policy
 
@@ -102,3 +105,9 @@ Lighting windows use weekdays 0–6 (Monday through Sunday) followed by local st
 History includes sampled output commands. A transition can occur between polls. The charts show the controller's request without confirming actual load operation. Offline samples are never inferred. A controller continues its saved local rules without waiting for a server action.
 
 Use **Add area** to plan a space before pairing devices. Areas remain after the last controller moves or is removed. Only empty areas can be removed. For a short local alarm that cleared between polls, the server records a single event when the latest incident changes. This feature retains only the most recent incident from the current boot.
+
+### Optional environmental readings
+
+The Pico can report light (`lux`), pressure (`pressure_hpa`), CO₂ (`co2_ppm`), recent motion (`motion`), supplemental temperatures (`bme280_f`, `sht31_f`) and humidity (`humidity_bme280`, `humidity_sht31`). Select a reading for history or CSV. Temperature display units do not change the units of the other readings. Temperature rules and exports use Fahrenheit. For a motion notification choose **At or above**, threshold 1 and hysteresis 1. The Pico holds recent motion for 30 seconds and a slower poll may miss it. Rules can record or notify. They do not command relays.
+
+Enable each sensor locally as described in PROFILES.md in the [thermostat repository](/sickprodigy/Raspberry-Pi-Pico-Thermostat). The server pin editor saves draft assignments only.

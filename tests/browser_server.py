@@ -7,10 +7,11 @@ from test_server import AUTH, status
 
 from server.app import create
 from server.store import Store
+from server.storage import Storage
 
 with tempfile.TemporaryDirectory() as tmp:
     path = tmp + "/test.db"
-    app = create(path, AUTH[1], {})
+    app = create(path, AUTH[1], {}, storage=Storage({}, tmp))
 
     @app.after_request
     def fixture(response):

@@ -17,6 +17,8 @@ def validate(obj, status):
     if not all(number(obj.get(k)) for k in ("threshold", "band", "cooldown")):
         raise ValueError("Provide threshold, hysteresis and cooldown")
     low, high = (0, 100) if name.startswith("humidity_") else (-50, 150)
+    low, high = {"co2_ppm": (0, 40000), "lux": (0, 55000),
+                 "motion": (0, 1), "pressure_hpa": (300, 1100)}.get(name, (low, high))
     reset = obj["threshold"] + (-1 if obj["direction"] == "above" else 1) * obj["band"]
     if not (
         low <= obj["threshold"] <= high

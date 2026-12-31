@@ -25,6 +25,9 @@ ROLES = (
     "down",
     "resume",
     "buzzer",
+    "motion",
+    "encoder_a",
+    "encoder_b",
 )
 
 
@@ -80,6 +83,10 @@ def plan(obj):
         pins.get(k) is not None for k in ("up", "down", "resume")
     ):
         raise ValueError("Panel buttons need display bus pins")
+    if (pins.get("encoder_a") is None) != (pins.get("encoder_b") is None):
+        raise ValueError("Assign both encoder pins")
+    if pins.get("encoder_a") is not None and pins.get("sda") is None:
+        raise ValueError("Encoder needs display bus pins")
     capacity = obj.get("channel_count", 8)
     active = [k for k in OUTPUTS if pins.get(k) is not None]
     if type(capacity) != int or not 1 <= capacity <= 8 or len(active) > capacity:

@@ -25,8 +25,13 @@ const esc = (v) =>
     .replaceAll('"', "&quot;");
 const temp = (v) =>
   (celsius ? (v - 32) / 1.8 : v).toFixed(1) + (celsius ? " °C" : " °F");
+const sensorUnit = (name) =>
+  name === "pressure_hpa" ? "hPa" : name === "co2_ppm" ? "ppm" :
+  name === "lux" ? "lx" : name === "motion" ? "0 or 1" : "";
 const reading = (name, v) =>
   name.startsWith("output/") ? (v ? "Requested on" : "Requested off") :
+  name === "motion" ? (v ? "Detected" : "Clear") :
+  sensorUnit(name) ? v.toFixed(1) + " " + sensorUnit(name) :
   name === "soil" ? v.toFixed(1)+"% moisture" :
   name.startsWith("humidity_") ? v.toFixed(1) + "% RH" : temp(v);
 const ago = (n) =>
@@ -231,7 +236,7 @@ async function plot({ b, name }, el) {
     .map(
       (p, i) =>
         !i || points[i][0] - points[i - 1][0] > data.stale ? "M"+p :
-          name.startsWith("output/") ? "H"+p[0]+"V"+p[1] : "L"+p,
+          (name.startsWith("output/") || name === "motion") ? "H"+p[0]+"V"+p[1] : "L"+p,
     )
     .join(" ");
   el.innerHTML = `<svg class="chart" viewBox="0 0 600 100" preserveAspectRatio="none" aria-label="Reading history"><path d="${path}" fill="none" stroke="#25825c" stroke-width="2" vector-effect="non-scaling-stroke"/>${coords.map(([x, y], i) => (!i || points[i][0] - points[i - 1][0] > data.stale ? `<circle cx="${x}" cy="${y}" r="3" fill="#25825c"/>` : "")).join("")}</svg>
@@ -240,6 +245,7 @@ async function plot({ b, name }, el) {
   el.querySelector("button").onclick = () => {
     const rows = [
       name.startsWith("output/") ? "utc,command_on" :
+      sensorUnit(name) ? "utc,"+name :
       name==="soil" ? "utc,soil_percent" :
       name.startsWith("humidity_")
         ? "utc,humidity_percent"
@@ -387,7 +393,7 @@ setInterval(() => {
 function editPlan(board, field) {
   const draft = board.draft || { pins: board.status.pins || {}, channels:board.status.channels || [], channel_count:board.status.channel_count, schedules: [] };
   const outputs = ["heat","cool","fan","humidifier","dehumidifier","intake","exhaust","light_a","light_b"];
-  const inputs = ["inside","outside","humidity_inside","humidity_outside","soil","sda","scl","up","down","resume","buzzer"];
+  const inputs = ["inside","outside","humidity_inside","humidity_outside","soil","sda","scl","up","down","resume","buzzer","motion","encoder_a","encoder_b"];
   const roles = inputs.concat(outputs);
   const pin = k => field(k, k.replaceAll("_"," ")+" GPIO",draft.pins[k],'type="number" min="0" max="28"');
   function relay(k) {
@@ -528,8 +534,8 @@ function editRules(board, field) {
     const attrs = 'type="number" step="any" required';
     $("#editor").innerHTML = `<form id="automation">
  <label>Trigger<select name="direction"><option value="above">At or above</option><option value="below">At or below</option></select></label>
- ${field("threshold", sensor.startsWith("humidity_") ? "Threshold (% RH)" : "Threshold (°F)", rule?.threshold, attrs)}
- ${field("band", "Hysteresis", rule?.band ?? 2, attrs)}
+ ${field("threshold", sensorUnit(sensor) ? "Threshold ("+sensorUnit(sensor)+")" : sensor.startsWith("humidity_") ? "Threshold (% RH)" : "Threshold (°F)", rule?.threshold, attrs)}
+ ${field("band", "Hysteresis", rule?.band ?? (sensor === "motion" ? 1 : 2), attrs)}
  ${field("cooldown", "Cooldown (seconds)", rule?.cooldown ?? 300, attrs)}
  <label>Condition<select name="condition"><option value="always">Any mode</option><option value="automatic">Automatic mode only</option></select></label>
  <label>Action<select name="effect"><option value="log">Record locally</option><option value="notify">Record and notify</option></select></label>
@@ -562,3 +568,72 @@ function editRules(board, field) {
   update();
   modal.showModal();
 }
+
+$("#storage").onclick = async () => {
+  const panel = $("#detail");
+  panel.textContent = "Checking database…";
+  modal.showModal();
+  try {
+    const info = await api("storage");
+    const engine = info.engine === "mariadb" ? "MariaDB" : "SQLite";
+    const retention = info.retention_months ? info.retention_months + " calendar months" : info.retention_days ? info.retention_days + " days" : "Unlimited";
+    panel.innerHTML = `<h2>Database</h2><p>Active · <b>${engine}</b> · Retention · ${retention}</p>
+      <p role="status">${info.pending ? "Saved settings await a dashboard restart." : ""}</p>`;
+    if (info.managed || (!info.host && info.engine !== "sqlite")) {
+      panel.insertAdjacentHTML("beforeend", "<p>Managed by server configuration. See DATABASE.md for setup options.</p>");
+      return;
+    }
+    panel.insertAdjacentHTML("beforeend", `
+      <form id="database-settings">
+        <label>Storage engine<select name="engine"><option value="sqlite">SQLite</option><option value="mariadb">MariaDB</option></select></label>
+        <fieldset><legend>MariaDB · ${esc(info.host)}:${info.port}</legend>
+          <label>Dedicated database<input name="name" required value="auto_garden"></label>
+          <label>User<input name="user" required value="auto_garden" autocomplete="off"></label>
+          <label>Password<input name="password" required type="password" autocomplete="new-password"></label>
+        </fieldset>
+        <label>Keep readings and events<select name="unit"><option value="all">Forever</option><option value="days">Days</option><option value="months">Calendar months</option></select></label>
+        <label id="duration">How many?<input name="duration" value="${info.retention_months || info.retention_days || 1}" min="1" type="number" required></label>
+        <p>Saving initializes tables. Restart the dashboard to switch. Existing data stays in its original database. Shorter retention deletes older records after restart.</p>
+        <div class="actions"><button value="test">Test connection</button><button value="save">Save for restart</button></div>
+      </form>`);
+    const form = $("#database-settings");
+    const status = panel.querySelector("[role=status]");
+    const select = form.elements.engine;
+    const fields = form.querySelector("fieldset");
+    if (!info.host) select.querySelector('[value="mariadb"]').remove();
+    const unit = form.elements.unit;
+    const duration = form.elements.duration;
+    unit.value = info.retention_months ? "months" : info.retention_days ? "days" : "all";
+    unit.onchange = () => {
+      duration.disabled = $("#duration").hidden = unit.value === "all";
+      duration.max = unit.value === "months" ? 1200 : 36500;
+    };
+    unit.onchange();
+    select.value = info.engine;
+    select.onchange = () => {
+      fields.hidden = fields.disabled = select.value === "sqlite";
+      form.querySelector('[value="test"]').hidden = fields.hidden;
+    };
+    select.onchange();
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const action = event.submitter.value;
+      if (action === "save" && !confirm("Save for next restart? Data will not be copied.")) return;
+      const settings = Object.fromEntries(new FormData(form));
+      settings.retention_days = unit.value === "days" ? Number(duration.value) : 0;
+      settings.retention_months = unit.value === "months" ? Number(duration.value) : 0;
+      delete settings.unit;
+      delete settings.duration;
+      status.textContent = "Checking settings…";
+      try {
+        await api("storage", { ...settings, action });
+        status.textContent = action === "test" ? "Connected. No changes made." : "Saved. Restart the dashboard to apply.";
+        if (action === "save") form.elements.password.value = "";
+      } catch (err) {
+        status.textContent = err.message;
+      }
+    };
+  } catch (err) {
+    panel.textContent = err.message;
+  }
+};

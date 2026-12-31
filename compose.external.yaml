@@ -1,0 +1,13 @@
+# One dashboard container alongside an existing MariaDB service.
+services:
+  dashboard:
+    network_mode: !reset null
+    networks:
+      - database
+    environment:
+      GARDEN_DB_SETUP_HOST: ${GARDEN_DB_SETUP_HOST:-mariadb}
+      GARDEN_DB_SETUP_PORT: ${GARDEN_DB_SETUP_PORT:-3306}
+networks:
+  database:
+    external: true
+    name: ${GARDEN_NETWORK:-homelab}

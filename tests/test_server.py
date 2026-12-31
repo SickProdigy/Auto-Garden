@@ -30,11 +30,15 @@ def status():
     }
 
 
+def database_target(test, path):
+    return path
+
+
 class Test(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.path = tmp.name + "/state.db"
+        self.path = database_target(self, tmp.name + "/state.db")
         self.app = create(self.path, AUTH[1], {"email": {}})
         self.client = self.app.test_client()
         self.reg = {
@@ -244,6 +248,20 @@ class Test(unittest.TestCase):
         with patch("server.discovery.time.monotonic", return_value=10**12):
             self.assertEqual(self.get()["suggestions"], [])
 
+    def test_environment_history_and_rules(self):
+        sample = status()
+        readings = {"co2_ppm": 1250, "lux": 20000, "motion": 1, "pressure_hpa": 1013}
+        for name, value in readings.items():
+            sample["sensors"][name] = [value, 0, 5]
+        self.store.record(1, device.validate(sample))
+        for name, value in readings.items():
+            self.assertEqual(self.get("history/1?hours=1&sensor=" + name)[0][1], value)
+            rule = dict(sensor=name, threshold=value, band=1, direction="above",
+                        cooldown=0, effect="log", condition="always")
+            self.assertEqual(self.post("1/preview", rule).get_json()["decision"], "Trigger")
+        rule.update(sensor="motion", threshold=2)
+        self.assertEqual(self.post("1/preview", rule).status_code, 409)
+
     def test_rules(self):
         now = int(time.time())
         rule = {
@@ -349,7 +367,7 @@ class Test(unittest.TestCase):
 class Telemetry(unittest.TestCase):
     def test_equipment_history(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = tmp + "/test.db"
+            path = database_target(self, tmp + "/test.db")
             client = create(path, AUTH[1], {}).test_client()
             client.post(
                 "/api/register",

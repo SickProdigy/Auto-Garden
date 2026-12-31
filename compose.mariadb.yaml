@@ -1,0 +1,27 @@
+# Optional local MariaDB. No database port is published.
+services:
+  dashboard:
+    network_mode: !reset null
+    networks: [default]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      GARDEN_DB_PASSWORD: ${GARDEN_DB_PASSWORD:?Set a unique database password}
+      GARDEN_RETENTION_DAYS: ${GARDEN_RETENTION_DAYS:-0}
+      GARDEN_RETENTION_MONTHS: ${GARDEN_RETENTION_MONTHS:-0}
+  db:
+    image: mariadb:11.8
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: auto_garden
+      MARIADB_USER: auto_garden
+      MARIADB_PASSWORD: ${GARDEN_DB_PASSWORD:?Set a unique database password}
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    volumes:
+      - ${GARDEN_MARIADB_DATA:-./mariadb-data}:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 12

@@ -1,7 +1,6 @@
 import json
-import sqlite3
 import time
-from contextlib import contextmanager
+from . import database
 
 from . import rules
 
@@ -13,7 +12,21 @@ class Store:
         self.offline, self.stale = offline, stale
         self.path = path
         self.channels = channels
+        self.maria = isinstance(path, dict)
+        self.insert_history = (
+            "INSERT INTO history VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE value=value"
+            if self.maria
+            else "INSERT OR IGNORE INTO history VALUES (?,?,?,?)"
+        )
+        self.insert_area = (
+            "INSERT INTO areas VALUES(?) ON DUPLICATE KEY UPDATE name=name"
+            if self.maria
+            else "INSERT OR IGNORE INTO areas VALUES(?)"
+        )
         with self.db() as db:
+            if self.maria:
+                database.initialize(db)
+                return
             db.executescript("""
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS devices(
@@ -47,22 +60,18 @@ class Store:
               attempts INTEGER DEFAULT 0, due INTEGER, sent INTEGER, PRIMARY KEY(event,channel));
             """)
 
-    @contextmanager
     def db(self):
-        db = sqlite3.connect(self.path, timeout=10)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA foreign_keys=ON")
-        try:
-            with db:
-                yield db
-        finally:
-            db.close()
+        return database.connect(self.path)
 
     def record(self, ident, status, now=None):
         now = int(time.time()) if now is None else now
         with self.db() as db:
-            db.execute("BEGIN IMMEDIATE")
-            d = db.execute("SELECT * FROM devices WHERE id=?", (ident,)).fetchone()
+            if not self.maria:
+                db.execute("BEGIN IMMEDIATE")
+            sql = "SELECT * FROM devices WHERE id=?" + (
+                " FOR UPDATE" if self.maria else ""
+            )
+            d = db.execute(sql, (ident,)).fetchone()
             if not d:
                 return
             if status is not None:
@@ -70,18 +79,20 @@ class Store:
                 current = db.execute(
                     "SELECT board FROM enrollment WHERE device=?", (ident,)
                 ).fetchone()
-                if current and current[0] and current[0] != board:
+                if current and current["board"] and current["board"] != board:
                     status = None
                 elif board:
                     try:
                         db.execute(
-                            "INSERT INTO enrollment(device,board) VALUES (?,?) ON CONFLICT(device) DO UPDATE SET board=excluded.board",
-                            (ident, board),
+                            "UPDATE enrollment SET board=? WHERE device=?"
+                            if current
+                            else "INSERT INTO enrollment(board,device) VALUES (?,?)",
+                            (board, ident),
                         )
-                    except sqlite3.IntegrityError:
+                    except database.INTEGRITY_ERRORS:
                         status = None
             old = {
-                r[0]
+                r["reason"]
                 for r in db.execute(
                     "SELECT reason FROM active WHERE device=?", (ident,)
                 )
@@ -101,7 +112,7 @@ class Store:
                     reasons.add("Filter service due")
                 for name, active in status["outputs"].items():
                     db.execute(
-                        "INSERT OR IGNORE INTO history VALUES (?,?,?,?)",
+                        self.insert_history,
                         (ident, "output/" + name, now, int(active)),
                     )
                     if status.get("equipment", {}).get(name, {}).get("fault"):
@@ -111,7 +122,7 @@ class Store:
                         reasons.add("Soil input fault")
                     else:
                         db.execute(
-                            "INSERT OR IGNORE INTO history VALUES (?,?,?,?)",
+                            self.insert_history,
                             (ident, "soil", now, status["soil"][1]),
                         )
                 previous = json.loads(d["status"] or "{}")
@@ -145,7 +156,7 @@ class Store:
                         continue
                     if not prev.get(name) or prev[name][2] != r[2]:
                         db.execute(
-                            "INSERT OR IGNORE INTO history VALUES (?,?,?,?)",
+                            self.insert_history,
                             (ident, name, now - int(r[1]), r[0]),
                         )
                     if name == "inside":
